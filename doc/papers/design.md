@@ -1,6 +1,6 @@
 # papers: design description
 
-Design brief for Claude Code. `papers` is a small service that stores files securely and uses AI to read their details. It is the first service in the `coo` monorepo, and the only one to build now; read [the monorepo design](../architecture.md) first.
+Design brief for Claude Code. `papers` is a small service that stores files securely and uses AI to read their details. It is the first service in the `coo` monorepo, and the only one to build now; read [the monorepo design](../architecture.md) first. It is an API with no UI of its own; the shared UI has [its own design](../web/design.md).
 
 **Keep it thin:** if something isn't described here, don't add it.
 
@@ -12,7 +12,6 @@ Design brief for Claude Code. `papers` is a small service that stores files secu
 4. AI reads the document, gives it a meaningful second name, and adds the details it found to the record.
 5. The user can correct anything the AI got wrong.
 6. An API uploads, downloads, lists and filters files, and returns or corrects a file's metadata.
-7. A small web UI does the same, and makes any extracted value easy to find and copy.
 
 **Users.** A few people, added by the administrator. Each sees only their own files.
 
@@ -27,8 +26,7 @@ Design brief for Claude Code. `papers` is a small service that stores files secu
 ## 2. Architecture
 
 ```
-Browser ── CloudFront ──┬── /*      → S3 web bucket (static UI)
-   │                    └── /api/*  → API Gateway (checks sign-in) → API Lambda ── DynamoDB
+coo UI ── /api/papers/* ── API Gateway (checks sign-in) → API Lambda ── DynamoDB
    │
    └── direct upload and download, short-lived links ── S3 files bucket
                                                             │ file arrived
@@ -39,10 +37,9 @@ Browser ── CloudFront ──┬── /*      → S3 web bucket (static UI)
 
 | Part | Choice |
 | --- | --- |
-| UI | React, Vite, TypeScript, plain CSS. No other runtime libraries |
 | API | One Lambda: Python 3.13, FastAPI, Mangum |
 | Extraction | One Lambda: Python 3.13, `anthropic[bedrock]`, `pypdfium2`, Pillow |
-| Sign-in | Cognito hosted pages, from the shared `coo-common` stack. This service adds only its own app client |
+| Sign-in | Tokens from the shared Cognito user pool in `coo-common` |
 | Infrastructure | AWS SAM, one stack (`papers-app`), `us-east-1` |
 
 **Why API Gateway, when organizer uses a Lambda Function URL.** An HTTP API checks Cognito tokens itself. That removes organizer's token-checking code, its token-exchange route and its shared origin secret. The cost at this size is negligible.
@@ -51,11 +48,11 @@ Browser ── CloudFront ──┬── /*      → S3 web bucket (static UI)
 
 ### Flow
 
-1. The UI calls `POST /api/files`. The API writes a record with status `uploading` and returns a presigned S3 POST.
+1. The UI calls `POST /api/papers/files`. The API writes a record with status `uploading` and returns a presigned S3 POST.
 2. The browser uploads straight to S3.
 3. The S3 event starts the extract Lambda. It moves the status from `uploading` to `processing` with a conditional write, so a repeated event does nothing.
 4. It checks the file, calls the model, saves the result and sets the status to `ready`, or to `failed` with a reason.
-5. The UI polls every 3 seconds while a visible file is `uploading` or `processing`.
+5. The UI polls the API until the status is `ready` or `failed`.
 
 The file can be downloaded as soon as it is stored, even if extraction fails. A record still `uploading` after a day is removed by TTL; clear the TTL when the file arrives. The API reports a file stuck in `processing` for over 10 minutes as `failed`.
 
@@ -89,7 +86,7 @@ S3 key: `files/<userId>/<fileId>`.
 
 ## 4. API
 
-JSON under `/api`. Every route needs `Authorization: Bearer <Cognito access token>`. Another user's file returns 404.
+JSON under `/api/papers`; the routes below leave that prefix out. The API receives the full path, so its routes include the prefix. Every route needs `Authorization: Bearer <Cognito access token>`. Another user's file returns 404.
 
 | Route | Purpose |
 | --- | --- |
@@ -171,60 +168,16 @@ fields[]         key, label, value, type (text | date | number), sensitive, page
 - For a PDF with a text layer, look for each value in that text, ignoring spaces and case. Set `check: true` on any that isn't there. Skip dates, which are rewritten. This catches misreads without a second model call.
 - Rely on the SDK's built-in retries. Don't write a retry loop.
 
-**Cost per file.** About $0.002 for a typical 2-page file, and under $0.01 at the 10-page limit. Each file is read once. See section 8.
+**Cost per file.** About $0.002 for a typical 2-page file, and under $0.01 at the 10-page limit. Each file is read once. See section 7.
 
-## 6. UI
+## 6. Security
 
-One page with two views. The open file is in the URL as `?file=<id>`, so there is no router and no rewrite rule in CloudFront.
-
-**List**
-
-```
-papers                                             [Upload]  Sign out
-[ Search files…            ] [Type ▾] [Field ▾] [contains ▾] [value]
-────────────────────────────────────────────────────────────────────
-Alex passport                                        passport
-US passport, Alex Doe, expires Dec 2030              Dec 23, 2026
-────────────────────────────────────────────────────────────────────
-Car insurance                                        Reading…
-```
-
-- **Upload** opens a small dialog: a drop zone, and a name filled in from the file name. It shows progress and closes when done.
-- Each row shows the name, the second name in muted text, type, date and status ("Reading…", or "Couldn't read" with "Try again").
-- Filters are kept in the URL.
-
-**File**
-
-```
-← Files     Alex passport                         [Download] [Delete]
-            US passport, Alex Doe, expires Dec 2030
-┌───────────────────────┐   [ Find a value…             ]
-│                       │   Passport number   •••• 4492   [Show] [Edit] [Copy]
-│    document preview   │   Date of expiry    Dec 1, 2030        [Edit] [Copy]
-│                       │   Nationality       United States      [Edit] [Copy]
-└───────────────────────┘   Read by AI. Check against the document.
-```
-
-- **Find a value** filters the list as you type, by label and by value. Clearing it brings back the full list to scroll.
-- **Copy** sits beside every value. It copies the full stored value, including hidden ones without showing them, and briefly changes to "Copied".
-- **Edit** turns the value into a text box with Save and Cancel; Enter saves and Esc cancels. Clearing it removes the field. Both names and the type are edited the same way. A corrected value is marked "Edited".
-- Values with `check` set show "Check this" beside them. Saving, even unchanged, clears it.
-- Sensitive values show only their last four characters until "Show" is pressed. Values shorter than eight characters show dots only.
-- The preview uses the browser's own image and PDF display. "Open" shows it in a new tab, since phones show PDFs poorly inside a page.
-- On phones, the values come first and the preview sits below.
-- Delete asks for confirmation.
-
-**Style.** Reuse organizer's color tokens and light and dark themes from its [`coo-ui-ux-spec.md`](https://github.com/ronend/organizer/blob/main/coo-ui-ux-spec.md). System font. Buttons at least 44 px on touch screens, full keyboard use, and every status shown as a word.
-
-## 7. Security
+Accounts are covered in the monorepo design, and browser sign-in and security headers in the UI design.
 
 | Area | Rule |
 | --- | --- |
-| Accounts | Set in `coo-common`. Self sign-up off (`AllowAdminCreateUserOnly: true`). Authenticator-app MFA required. Passwords of 12 characters or more |
-| Sign-in | Authorization code with PKCE and `state`, done by the browser directly with Cognito. The access token lasts 1 hour and is kept in memory only, never in `localStorage`. Reloading the page goes through Cognito again, without a prompt while its own session lasts |
-| API | API Gateway's JWT authorizer checks issuer, client and expiry on every route, and requires the `openid` scope so only access tokens pass. `userId` comes only from the token |
+| API | API Gateway's JWT authorizer checks issuer, client (the UI's app client) and expiry on every route, and requires the `openid` scope so only access tokens pass. `userId` comes only from the token |
 | Files | All public access blocked, HTTPS only, encrypted at rest. Upload links last 5 minutes and fix the key, type and maximum size. Download links last 5 minutes and set the file name and type from the record |
-| Browser | Security headers from CloudFront: HSTS, `nosniff`, `no-referrer`, and a content policy that allows only the app itself, the Cognito domain and the files bucket |
 | Permissions | One role per Lambda. The API can't call Bedrock. The extract role can read `files/`, update the table and call only Haiku 5.5 |
 | AI | Documents are processed inside AWS through Bedrock. The model has no tools, so a malicious document can at worst produce wrong metadata |
 | Logs | Log ids, status, duration and token counts. Never log names, field values, query strings, links or model output |
@@ -237,10 +190,11 @@ Car insurance                                        Reading…
 
 - The S3 event and the extract Lambda's permissions refer to each other. Give the files bucket a fixed name built with `!Sub`, or CloudFormation reports a circular dependency.
 - Bedrock's Mantle endpoint may need different IAM actions from the older `bedrock:InvokeModel`. Check the current AWS documentation and grant only what this one model needs.
-- The CloudFront address isn't known until the first deploy, but Cognito and the bucket's CORS rules need it. Deploy once with `AppUrl` empty, then again with it set, as organizer does.
+- The files bucket's CORS rules allow only the UI's address, passed in as `AppUrl`. It isn't known until the UI's first deploy; see the setup order in the monorepo design.
+- Write the API's domain name and the files bucket's domain name to SSM Parameter Store as `/coo/papers/api-domain` and `/coo/papers/files-domain`. The UI stack reads them.
 - Capping concurrency can fail in accounts with a very low Lambda quota. If so, request an increase.
 
-## 8. Cost
+## 7. Cost
 
 For 5 users with 100 files each (500 files):
 
@@ -249,8 +203,7 @@ For 5 users with 100 files each (500 files):
 | AI reading, typical 2-page files | about $1, **once** for all 500 |
 | AI reading, if every file had 10 pages | about $3.50, once |
 | S3, at about 3 MB per file | about $0.04 a month; $0.25 if every file were 20 MB |
-| DynamoDB, Lambda, API Gateway, CloudFront | a few cents a month at most |
-| Cognito, with authenticator-app MFA | $0; free up to 10,000 monthly users |
+| DynamoDB, Lambda, API Gateway | a few cents a month at most |
 
 AI figures use Anthropic's list price for Haiku 5.5: $0.10 per million input tokens and $0.50 per million output. Bedrock sets its own price, so confirm it before the first deploy. The saved token counts show the real cost.
 
@@ -262,18 +215,11 @@ AI figures use Anthropic's list price for Haiku 5.5: $0.10 per million input tok
 - One model call per file. "Try again" works only on failed files, at most 3 times each.
 - Limit each user to 200 files, so a mistake or a stolen login can't run up a bill.
 
-## 9. CI/CD
+## 8. CI/CD
 
-Write two GitHub Actions workflows modeled on the working ones in [`ronend/organizer`](https://github.com/ronend/organizer/tree/main/.github/workflows). Start from those files and from organizer's `iac/github-oidc.yaml` and `iac/samconfig.toml`, and change only what this section says.
+Write one GitHub Actions workflow, `.github/workflows/deploy-papers.yml`, modeled on `deploy-backend.yml` in [`ronend/organizer`](https://github.com/ronend/organizer/tree/main/.github/workflows). Follow the shared rules in the monorepo design.
 
-| Workflow | Runs on a push to `main` that changes | Deploys |
-| --- | --- | --- |
-| `deploy-papers-backend.yml` | `papers/api/**`, `papers/extract/**`, `papers/iac/**` | Infrastructure and both Lambdas, as one SAM stack |
-| `deploy-papers-frontend.yml` | `papers/web/**` | The UI, as a static website |
-
-Both can also be started by hand (`workflow_dispatch`), use the GitHub Environment `papers-prod`, and sign in to AWS with OIDC (`id-token: write`, `contents: read`). There are no stored AWS keys and no staging copy.
-
-**`deploy-papers-backend.yml`**
+It runs on a push to `main` that changes `papers/**`, or by hand, and uses the GitHub Environment `papers-prod`. It deploys the infrastructure and both Lambdas as one SAM stack, `papers-app`.
 
 1. Check out the code and set up Python 3.13.
 2. In `papers/`, run `pytest`. Stop if it fails.
@@ -283,64 +229,30 @@ Both can also be started by hand (`workflow_dispatch`), use the GitHub Environme
    ```
    sam build --use-container
    sam deploy --no-confirm-changeset --no-fail-on-empty-changeset \
-     --parameter-overrides AppUrl=${{ vars.VITE_APP_URL }}
+     --parameter-overrides AppUrl=${{ vars.APP_URL }}
    ```
-
-   Pass `AppUrl` every time, so the sign-in and CORS settings always match the real address.
-
-**`deploy-papers-frontend.yml`**
-
-1. Check out the code and set up Node.
-2. In `papers/web/`, run `npm ci && npm run build` with the `VITE_*` variables below. The build includes the type check.
-3. Sign in to AWS with the deploy role.
-4. `aws s3 sync papers/web/dist/ s3://${{ vars.FRONTEND_BUCKET }} --delete`
-5. Invalidate `/*` in CloudFront.
 
 **Differences from organizer**
 
-- The backend job runs on `ubuntu-24.04-arm`, because these Lambdas are arm64 and organizer's are x86. `--use-container` then builds Pillow and `pypdfium2` for the right processor.
-- The backend job runs `pytest` before deploying; organizer's doesn't.
-- The deploy role also covers API Gateway, CloudWatch Logs and AWS Budgets. It doesn't need organizer's SSM origin secret.
-- organizer's role allows all S3, DynamoDB and Lambda resources in the account. Limit this one to names starting with `papers-`, plus SAM's own deployment bucket and stack, so it can't touch organizer's data. Name the stack `papers-app` and its resources to match. The monorepo design lists what it may do in the shared user pool.
+- The job runs on `ubuntu-24.04-arm`, because these Lambdas are arm64 and organizer's are x86. `--use-container` then builds Pillow and `pypdfium2` for the right processor.
+- It runs `pytest` before deploying; organizer's doesn't.
+- The deploy role covers S3, DynamoDB, Lambda, API Gateway, CloudWatch Logs and AWS Budgets, plus the Lambda roles it creates. It can read `/coo/common/*` and write `/coo/papers/*` in Parameter Store. It needs no access to Cognito or CloudFront.
 
-**Variables in the `papers-prod` environment.** These are variables, not secrets; none of them is sensitive.
-
-| Variable | Value |
-| --- | --- |
-| `AWS_DEPLOY_ROLE_ARN` | Output of the `papers-github-oidc` stack |
-| `VITE_APP_URL` | CloudFront URL |
-| `VITE_COGNITO_DOMAIN` | Shared Cognito sign-in domain, repeated as an output of this stack |
-| `VITE_COGNITO_CLIENT_ID` | Cognito app client ID |
-| `FRONTEND_BUCKET` | Web bucket name |
-| `CF_DISTRIBUTION_ID` | CloudFront distribution ID |
-
-All but the first are outputs of the app stack.
-
-**One-time setup, by the administrator**
-
-1. Deploy `coo-common` first (see the monorepo design). Then deploy `common/github-oidc.yaml` by hand as the stack `papers-github-oidc`. An AWS account can have only one GitHub OIDC provider, so if organizer or the `common` role stack already created it, set `CreateOIDCProvider=false` and pass the existing provider's ARN.
-2. From `papers/iac/`, run `sam build --use-container` and `sam deploy` locally with `AppUrl` empty, then `sam deploy` again with `AppUrl` set to the CloudFront URL. SAM creates its own deployment bucket (`resolve_s3 = true`).
-3. Create the `papers-prod` environment, allow only the `main` branch to deploy to it, and set the variables above. The role trusts the environment, not a branch, so the branch rule is what keeps other branches out.
-4. Run both workflows by hand once.
-
-**Undoing a release.** CloudFormation rolls back a failed stack update by itself. To undo a release that deployed but is bad, revert the commit and push.
-
-## 10. Build order
+## 9. Build order
 
 ```
 papers/
 ├── api/        app.py  models.py  filters.py  store.py
 ├── extract/    handler.py  prepare.py  prompt.py  schema.py
-├── web/src/    App.tsx  FileList.tsx  FileView.tsx  Upload.tsx  api.ts  auth.ts  styles.css
 ├── iac/        template.yaml  samconfig.toml
 └── tests/
 ```
 
-The shared base and the workflows sit outside this folder; see the monorepo design for the full layout.
+The UI, the shared base and the workflows sit outside this folder; see the monorepo design for the full layout.
 
-**Step 1: store and list.** The `coo-common` stack, infrastructure, the CI/CD workflows (section 9), sign-in, all routes except `extract`.
-- [ ] A push to `main` that changes `papers/api/` deploys only the backend; one that changes `papers/web/` deploys only the UI (a placeholder page for now)
-- [ ] A failing test stops the backend deploy
+**Step 1: store and list.** Infrastructure, the CI/CD workflow (section 8), all routes except `extract`.
+- [ ] A push to `main` that changes `papers/` deploys this service and nothing else
+- [ ] A failing test stops the deploy
 - [ ] Without a valid token, or with one from another app client, every route returns 401; another user's file returns 404
 - [ ] S3 itself refuses a 21 MB upload
 - [ ] An uploaded file downloads unchanged
@@ -353,20 +265,15 @@ The shared base and the workflows sit outside this folder; see the monorepo desi
 - [ ] Run 10 to 20 real documents and count wrong and missing values separately, at `low` and `medium` effort. Keep `low` unless `medium` is clearly better
 - [ ] The average cost per file, from the saved token counts, is under half a cent
 
-**Step 3: UI.**
-- [ ] Upload, find a value and copy it, using only the keyboard and on a phone
-- [ ] Correct a value, reload, and find the file by the corrected value
-- [ ] Copying a hidden value doesn't reveal it
-- [ ] No token in `localStorage` or `sessionStorage`
-
 Test with pytest and moto, with the model call faked; real calls only in the step 2 test. Use invented documents in the repo, never real ones.
 
-## 11. Decisions made
+## 10. Decisions made
 
 | Question | Decision |
 | --- | --- |
 | Do users share one library? | No. Each sees only their own files |
 | Can AI reading be skipped for a file? | No. Every file is read |
-| Can wrong values be corrected? | Yes, in the UI and the API |
+| Can wrong values be corrected? | Yes, through the API |
 | Which model? | Haiku 5.5 only |
+| Does papers have its own UI? | No. It is an API; one shared UI serves all services |
 | Will scripts call the API, not just the UI? | Not yet. It works with a user's token; a machine login can be added to Cognito later |

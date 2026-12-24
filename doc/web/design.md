@@ -1,0 +1,120 @@
+# web: the coo UI
+
+Design brief for Claude Code. `web` is the one UI for all coo services. It is a static website that calls the services' APIs, and has no backend of its own. Read [the monorepo design](../architecture.md) first.
+
+**Keep it thin:** if something isn't described here, don't add it. Phase 1 has the `papers` screens only: no menu, home page or placeholders for other services.
+
+## 1. Architecture
+
+```
+Browser ── CloudFront ──┬── /*             → S3 web bucket (static UI)
+   │                    └── /api/papers/*  → papers API Gateway
+   ├── sign-in ── Cognito hosted pages (coo-common)
+   └── direct upload and download, short-lived links ── papers files bucket
+```
+
+| Part | Choice |
+| --- | --- |
+| UI | React, Vite, TypeScript, plain CSS. No other runtime libraries |
+| Hosting | A private S3 bucket behind CloudFront |
+| Infrastructure | AWS SAM, one stack (`coo-web`), `us-east-1` |
+
+- **One address for everything.** CloudFront sends each service's `/api/<service>/*` to that service's API, so the API calls need no CORS. A new service later is one more CloudFront route.
+- CloudFront passes the `Authorization` header and query string through to the API, and never caches API responses.
+- The stack reads the API and files bucket domains from `/coo/papers/api-domain` and `/coo/papers/files-domain`.
+- The UI uses only the documented APIs. It never reads a service's tables or buckets, except through the short-lived links an API returns.
+
+## 2. Sign-in and security
+
+| Area | Rule |
+| --- | --- |
+| Sign-in | Authorization code with PKCE and `state`, done by the browser directly with Cognito. The access token lasts 1 hour and is kept in memory only, never in `localStorage`. Reloading the page goes through Cognito again, without a prompt while its own session lasts |
+| Browser | Security headers from CloudFront: HSTS, `nosniff`, `no-referrer`, and a content policy that allows only the app itself, the Cognito domain and the papers files bucket |
+
+## 3. Papers screens
+
+One page with two views, using only [the papers API](../papers/design.md). The open file is in the URL as `?file=<id>`, so there is no router and no rewrite rule in CloudFront.
+
+While a visible file is `uploading` or `processing`, poll every 3 seconds. Fill the filter menus from the `filters` part of the list response. If a file has more pages than `pagesRead`, say so.
+
+**List**
+
+```
+coo                                                [Upload]  Sign out
+[ Search files…            ] [Type ▾] [Field ▾] [contains ▾] [value]
+────────────────────────────────────────────────────────────────────
+Alex passport                                        passport
+US passport, Alex Doe, expires Dec 2030              Dec 23, 2026
+────────────────────────────────────────────────────────────────────
+Car insurance                                        Reading…
+```
+
+- **Upload** opens a small dialog: a drop zone, and a name filled in from the file name. It shows progress and closes when done.
+- Each row shows the name, the second name in muted text, type, date and status ("Reading…", or "Couldn't read" with "Try again").
+- Filters are kept in the URL.
+
+**File**
+
+```
+← Files     Alex passport                         [Download] [Delete]
+            US passport, Alex Doe, expires Dec 2030
+┌───────────────────────┐   [ Find a value…             ]
+│                       │   Passport number   •••• 4492   [Show] [Edit] [Copy]
+│    document preview   │   Date of expiry    Dec 1, 2030        [Edit] [Copy]
+│                       │   Nationality       United States      [Edit] [Copy]
+└───────────────────────┘   Read by AI. Check against the document.
+```
+
+- **Find a value** filters the list as you type, by label and by value. Clearing it brings back the full list to scroll.
+- **Copy** sits beside every value. It copies the full stored value, including hidden ones without showing them, and briefly changes to "Copied".
+- **Edit** turns the value into a text box with Save and Cancel; Enter saves and Esc cancels. Clearing it removes the field. Both names and the type are edited the same way. A corrected value is marked "Edited".
+- Values with `check` set show "Check this" beside them. Saving, even unchanged, clears it.
+- Sensitive values show only their last four characters until "Show" is pressed. Values shorter than eight characters show dots only.
+- The preview uses the browser's own image and PDF display. "Open" shows it in a new tab, since phones show PDFs poorly inside a page.
+- On phones, the values come first and the preview sits below.
+- Delete asks for confirmation.
+
+**Style.** Reuse organizer's color tokens and light and dark themes from its [`coo-ui-ux-spec.md`](https://github.com/ronend/organizer/blob/main/coo-ui-ux-spec.md). System font. Buttons at least 44 px on touch screens, full keyboard use, and every status shown as a word.
+
+## 4. CI/CD
+
+Write one GitHub Actions workflow, `.github/workflows/deploy-web.yml`, modeled on `deploy-frontend.yml` in [`ronend/organizer`](https://github.com/ronend/organizer/tree/main/.github/workflows). Follow the shared rules in the monorepo design.
+
+It runs on a push to `main` that changes `web/**`, or by hand, and uses the GitHub Environment `web-prod`.
+
+1. Check out the code and set up Node.
+2. In `web/`, run `npm ci && npm run build` with the `VITE_*` variables below. The build includes the type check.
+3. Sign in to AWS with the deploy role.
+4. In `web/iac/`, run `sam deploy --no-confirm-changeset --no-fail-on-empty-changeset`. There are no Lambdas, so there is nothing to `sam build`.
+5. `aws s3 sync web/dist/ s3://${{ vars.FRONTEND_BUCKET }} --delete`
+6. Invalidate `/*` in CloudFront.
+
+Unlike organizer's, this workflow also deploys the UI's own infrastructure (step 4). The deploy role covers CloudFront and the web bucket, and can read `/coo/*` in Parameter Store.
+
+| Variable in `web-prod` | Value |
+| --- | --- |
+| `VITE_COGNITO_DOMAIN` | Sign-in domain, from the `coo-common` outputs |
+| `VITE_COGNITO_CLIENT_ID` | App client ID, from the `coo-common` outputs |
+| `FRONTEND_BUCKET` | Web bucket name, from the `coo-web` outputs |
+| `CF_DISTRIBUTION_ID` | CloudFront distribution ID, from the `coo-web` outputs |
+
+The sign-in return address is the page's own address (`window.location.origin`), so it needs no variable.
+
+## 5. Build order
+
+```
+web/
+├── src/          App.tsx  auth.ts  http.ts  styles.css
+├── src/papers/   FileList.tsx  FileView.tsx  Upload.tsx  api.ts
+└── iac/          template.yaml  samconfig.toml
+```
+
+**Step 1: sign-in and hosting.** The stack, the workflow, sign-in, and a page that lists file names from the papers API.
+- [ ] A push to `main` that changes `web/` deploys the UI and nothing else
+- [ ] Signing in and out works, and the page lists the user's own files
+- [ ] No token in `localStorage` or `sessionStorage`
+
+**Step 2: papers screens.**
+- [ ] Upload, find a value and copy it, using only the keyboard and on a phone
+- [ ] Correct a value, reload, and find the file by the corrected value
+- [ ] Copying a hidden value doesn't reveal it
