@@ -48,6 +48,8 @@ header, main {
 }
 
 header {
+  flex-wrap: wrap;
+  gap: 8px;
   display: flex;
   align-items: center;
   justify-content: space-between;

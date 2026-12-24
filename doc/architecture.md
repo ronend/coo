@@ -50,7 +50,7 @@ coo/
 | `coo-web` | The web bucket and CloudFront |
 | `coo-github-oidc` | The GitHub OIDC provider and one deploy role for each stack above. Deployed by hand |
 
-**Accounts.** Self sign-up is off (`AllowAdminCreateUserOnly: true`). Authenticator-app MFA is required. Passwords have 12 characters or more. Cognito is free up to 10,000 monthly users.
+**Accounts.** Self sign-up is off (`AllowAdminCreateUserOnly: true`). Authenticator-app MFA is required, except on a device the user chose to trust, for 30 days. Passwords have 12 characters or more. Cognito is free up to 10,000 monthly users.
 
 **One sign-in for all services.** The UI has one app client, and every service's API accepts its tokens. So one sign-in covers everything, and a stolen token would work on every service until it expires, within an hour. Each API still returns only the signed-in user's own data.
 

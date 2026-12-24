@@ -59,12 +59,16 @@ Resources:
       AllowedOAuthScopes: [openid]
       SupportedIdentityProviders: [COGNITO]
       ExplicitAuthFlows: [ALLOW_REFRESH_TOKEN_AUTH]
+      # How long a trusted device stays signed in. Signing out revokes it.
+      RefreshTokenValidity: 30
+      EnableTokenRevocation: true
       PreventUserExistenceErrors: ENABLED
       AccessTokenValidity: 1
       IdTokenValidity: 1
       TokenValidityUnits:
         AccessToken: hours
         IdToken: hours
+        RefreshToken: days
       # Cognito needs a valid address here even before the real one is known.
       CallbackURLs:
         - !If [HasAppUrl, !Ref AppUrl, 'https://example.com']

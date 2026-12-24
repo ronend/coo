@@ -29,7 +29,12 @@ Browser ── CloudFront ──┬── /*             → S3 web bucket (stat
 | Area | Rule |
 | --- | --- |
 | Sign-in | Authorization code with PKCE and `state`, done by the browser directly with Cognito. The access token lasts 1 hour and is kept in memory only, never in `localStorage`. Reloading the page goes through Cognito again, without a prompt while its own session lasts |
+| Trusted device | "Trust this device" keeps the user signed in for 30 days, without a password or code. It stores Cognito's refresh token in `localStorage`. Signing out revokes and removes it. It never happens unless the user asks |
 | Browser | Security headers from CloudFront: HSTS, `nosniff`, `no-referrer`, and a content policy that allows only the app itself, the Cognito domain and the papers files bucket |
+
+**Why not Cognito's own remembered devices.** They work only for apps with their own password form, not with the hosted sign-in pages.
+
+**A lost or stolen trusted device.** Anyone who can unlock it can open the documents. Run `aws cognito-idp admin-user-global-sign-out` for the user: it ends every device's trust, and access stops within an hour.
 
 ## 3. Papers screens
 
@@ -114,7 +119,7 @@ web/
 **Step 1: sign-in and hosting.** The stack, the workflow, sign-in, and a page that lists file names from the papers API.
 - [ ] A push to `main` that changes `web/` deploys the UI and nothing else
 - [ ] Signing in and out works, and the page lists the user's own files
-- [ ] No token in `localStorage` or `sessionStorage`
+- [ ] No token in `localStorage` or `sessionStorage`, except the refresh token on a trusted device
 
 **Step 2: papers screens.**
 - [ ] Upload, find a value and copy it, using only the keyboard and on a phone
