@@ -28,8 +28,8 @@ Browser ── CloudFront ──┬── /*             → S3 web bucket (stat
 
 | Area | Rule |
 | --- | --- |
-| Sign-in | Authorization code with PKCE and `state`, done by the browser directly with Cognito. The access token lasts 1 hour and is kept in memory only, never in `localStorage`. Reloading the page goes through Cognito again, without a prompt while its own session lasts |
-| Trusted device | "Trust this device" keeps the user signed in for 30 days, without a password or code. It stores Cognito's refresh token in `localStorage`. Signing out revokes and removes it. It never happens unless the user asks |
+| Sign-in | Authorization code with PKCE and `state`, done by the browser directly with Cognito. The access token lasts 1 hour and is kept in memory only, never in `localStorage`. coo shows its own small sign-in page first, then Cognito's. Reloading within an hour of signing in goes through Cognito without a prompt |
+| Trusted device | A checkbox on coo's sign-in page, before Cognito's. It keeps the user signed in for 30 days, without a password or code. It stores Cognito's refresh token in `localStorage`. Signing out revokes and removes it. It never happens unless the user asks |
 | Browser | Security headers from CloudFront: HSTS, `nosniff`, `no-referrer`, and a content policy that allows only the app itself, the Cognito domain and the papers files bucket |
 
 **Why not Cognito's own remembered devices.** They work only for apps with their own password form, not with the hosted sign-in pages.

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { isTrusted, signIn, signOut, trustDevice } from './auth';
+import { signIn, signOut } from './auth';
 import { DocumentList } from './papers/DocumentList';
 import { DocumentView } from './papers/DocumentView';
 import { Upload } from './papers/Upload';
@@ -9,13 +9,6 @@ export function App() {
   const open = useParams().get('document');
   const [uploading, setUploading] = useState(false);
   const [version, setVersion] = useState(0); // goes up when the list must reload
-  const [trusted, setTrusted] = useState(isTrusted);
-
-  function trust() {
-    if (!window.confirm('Stay signed in on this device for 30 days?\n\nOnly do this on your own device, with a screen lock. Signing out ends it.')) return;
-    trustDevice();
-    setTrusted(true);
-  }
 
   return (
     <>
@@ -23,7 +16,6 @@ export function App() {
         <h1>coo</h1>
         <div className="actions">
           {!open && <button className="primary" onClick={() => setUploading(true)}>Upload</button>}
-          {!trusted && <button onClick={trust}>Trust this device</button>}
           <button onClick={signOut}>Sign out</button>
         </div>
       </header>
@@ -37,12 +29,23 @@ export function App() {
   );
 }
 
-export function SignInFailed() {
+export function SignIn({ failed = false }: { failed?: boolean }) {
+  const [trust, setTrust] = useState(false);
   return (
-    <main>
+    <main className="sign-in">
       <h1>coo</h1>
-      <p role="alert">Sign-in didn't work.</p>
-      <button className="primary" onClick={signIn}>Sign in</button>
+      {failed && <p role="alert" className="bad">Sign-in didn't work. Try again.</p>}
+      <label>
+        <input
+          type="checkbox" checked={trust} aria-describedby="trust-hint"
+          onChange={(e) => setTrust(e.target.checked)}
+        />
+        Trust this device for 30 days
+      </label>
+      <p id="trust-hint" className="muted">
+        You won't be asked for a password or code. Only for your own device, with a screen lock. Signing out ends it.
+      </p>
+      <button className="primary" onClick={() => signIn(trust)}>Sign in</button>
     </main>
   );
 }

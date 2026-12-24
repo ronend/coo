@@ -12,7 +12,7 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
   let response = await send().catch(unreachable);
   if (response.status === 401) {
     // The token has expired. A trusted device gets a new one; otherwise the
-    // browser goes to Cognito, which often signs in again without asking.
+    // page reloads and asks the user to sign in.
     if (!(await renew().catch(unreachable))) return new Promise(() => {});
     response = await send().catch(unreachable);
   }

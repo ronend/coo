@@ -10,9 +10,11 @@ const CLIENT_ID: string = import.meta.env.VITE_COGNITO_CLIENT_ID;
 const APP = window.location.origin;
 const PENDING = 'coo.sign-in';
 const TRUSTED = 'coo.trusted-device';
+const LAST = 'coo.last-sign-in'; // a time, so a reload can skip coo's sign-in page
+const COGNITO_SESSION = 60 * 60 * 1000;
 
 let accessToken = '';
-let refreshToken = '';
+let refreshToken = ''; // only to cancel it when signing out
 
 export const getToken = () => accessToken;
 
@@ -23,14 +25,14 @@ function base64url(bytes: Uint8Array): string {
 const random = () => base64url(crypto.getRandomValues(new Uint8Array(32)));
 
 /** Go to the Cognito sign-in page. The browser leaves this page. */
-export async function signIn(): Promise<void> {
+export async function signIn(trust: boolean): Promise<void> {
   const verifier = random();
   const state = random();
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
   // After signing in, return to the same filters or file.
   const url = new URL(window.location.href);
   for (const name of ['code', 'state', 'error', 'error_description']) url.searchParams.delete(name);
-  sessionStorage.setItem(PENDING, JSON.stringify({ verifier, state, returnTo: url.pathname + url.search }));
+  sessionStorage.setItem(PENDING, JSON.stringify({ verifier, state, trust, returnTo: url.pathname + url.search }));
 
   window.location.assign(`${COGNITO}/oauth2/authorize?${new URLSearchParams({
     response_type: 'code',
@@ -42,11 +44,6 @@ export async function signIn(): Promise<void> {
     code_challenge_method: 'S256',
   })}`);
 }
-
-export const isTrusted = () => localStorage.getItem(TRUSTED) !== null;
-
-/** Stay signed in on this device, until signing out or for 30 days. */
-export const trustDevice = () => localStorage.setItem(TRUSTED, refreshToken);
 
 /** Get a new access token on a trusted device. False if the user must sign in. */
 async function refresh(): Promise<boolean> {
@@ -62,10 +59,11 @@ async function refresh(): Promise<boolean> {
   return false;
 }
 
-/** Call when the access token has expired. False when the browser is on its way to the sign-in page. */
+/** Call when the access token has expired. False when the page is reloading to ask the user to sign in. */
 export async function renew(): Promise<boolean> {
   if (await refresh()) return true;
-  await signIn();
+  sessionStorage.removeItem(LAST);
+  window.location.reload();
   return false;
 }
 
@@ -76,6 +74,7 @@ const requestTokens = (values: Record<string, string>) =>
 export async function signOut(): Promise<void> {
   const token = localStorage.getItem(TRUSTED) ?? refreshToken;
   localStorage.removeItem(TRUSTED);
+  sessionStorage.removeItem(LAST);
   accessToken = '';
   // Best effort: the answer can't be read from another address, and signing out must work offline too.
   await fetch(`${COGNITO}/oauth2/revoke`, {
@@ -85,17 +84,28 @@ export async function signOut(): Promise<void> {
 }
 
 /**
- * Run once when the page loads. True when signed in; false when the browser is
- * on its way to the sign-in page. Throws if a sign-in failed, rather than
- * trying again by itself, which could loop.
+ * Run once when the page loads. "leaving" means the browser is on its way to
+ * Cognito. Throws if a sign-in failed, rather than trying again by itself,
+ * which could loop.
  */
-export async function start(): Promise<boolean> {
+export async function start(): Promise<'signed-in' | 'signed-out' | 'leaving'> {
   const params = new URLSearchParams(window.location.search);
   const code = params.get('code');
-  if (!code && !params.has('error')) return renew();
+  if (!code && !params.has('error')) {
+    if (await refresh()) return 'signed-in';
+    // Cognito still knows someone who signed in here within the hour, and won't ask.
+    if (Date.now() - Number(sessionStorage.getItem(LAST)) > COGNITO_SESSION) {
+      sessionStorage.removeItem(LAST);
+      return 'signed-out';
+    }
+    await signIn(false);
+    return 'leaving';
+  }
 
   const pending = JSON.parse(sessionStorage.getItem(PENDING) ?? 'null');
   sessionStorage.removeItem(PENDING);
+  const last = sessionStorage.getItem(LAST);
+  sessionStorage.removeItem(LAST); // set again below, if this works
   window.history.replaceState(null, '', pending?.returnTo ?? '/');
   if (!code || !pending || pending.state !== params.get('state')) throw new Error('Sign-in failed');
 
@@ -106,5 +116,8 @@ export async function start(): Promise<boolean> {
   const tokens = await response.json();
   accessToken = tokens.access_token;
   refreshToken = tokens.refresh_token;
-  return true;
+  // Cognito's hour isn't extended by a reload, so keep the first time.
+  sessionStorage.setItem(LAST, last ?? String(Date.now()));
+  if (pending.trust) localStorage.setItem(TRUSTED, refreshToken);
+  return 'signed-in';
 }
