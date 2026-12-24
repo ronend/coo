@@ -98,8 +98,28 @@ def test_invalid_corrections_change_nothing(call, add, change):
     assert call("GET", f"/files/{file_id}")[1] == before
 
 
-def test_only_ready_files_can_be_corrected(call, add):
-    assert call("PATCH", f"/files/{add(status='failed')}", {"name": "x"})[0] == 409
+@pytest.mark.parametrize("status", ["uploading", "processing", "failed", "ready"])
+def test_any_file_can_be_renamed(call, add, status):
+    file_id = add(status=status, error="why")
+    code, body = call("PATCH", f"/files/{file_id}", {"name": "New name"})
+    assert (code, body["name"], body["status"], body["error"]) == (200, "New name", status, "why")
+
+
+@pytest.mark.parametrize("change", [
+    {"secondaryName": "x"}, {"docType": "visa"}, {"fields": {}}, {"name": "x", "docType": "visa"},
+])
+def test_other_details_need_a_file_that_was_read(call, add, change):
+    file_id = add(status="failed")
+    assert call("PATCH", f"/files/{file_id}", change)[0] == 409
+    assert call("GET", f"/files/{file_id}")[1]["name"] == "Alex passport"
+
+
+def test_renaming_doesnt_bring_back_a_deleted_file(call, add):
+    before = store.get_file("alex", add())
+    store.delete_file("alex", before["fileId"])
+    with pytest.raises(store.Conflict):
+        store.save_changes(before, {"name": "x"})
+    assert store.list_files("alex") == []
 
 
 def test_a_change_made_elsewhere_is_not_overwritten(call, add):

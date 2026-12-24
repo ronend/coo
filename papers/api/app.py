@@ -124,9 +124,10 @@ def get_file(file_id: str, user: User):
 @router.patch("/files/{file_id}")
 def correct_file(file_id: str, body: Changes, user: User):
     record = find(user, file_id)
-    if record["status"] != "ready":
-        raise ApiError(409, "wrong_status", "Details can be corrected once the file has been read.")
     changes = body.model_dump(exclude_unset=True)
+    # The name is the user's own, so it can change at any time.
+    if record["status"] != "ready" and changes.keys() - {"name"}:
+        raise ApiError(409, "wrong_status", "Details can be corrected once the file has been read.")
     if "fields" in changes:
         changes["fields"] = corrected(record["fields"], changes["fields"])
     if not changes:

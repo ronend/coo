@@ -50,7 +50,8 @@ Car insurance                                        Reading…
 ```
 
 - **Upload** opens a small dialog: a drop zone, and a name filled in from the file name. It shows progress and closes when done.
-- Each row shows the name, the second name in muted text, type, date and status ("Reading…", or "Couldn't read" with "Try again").
+- Each row shows the name, the second name in muted text, type, date and status ("Reading…", or "No details" with "Try again").
+- Every file is listed and opens with its preview, even if AI hasn't read it or couldn't. Its page then shows the reason and the document, without a values panel.
 - Filters are kept in the URL.
 
 **File**
@@ -104,8 +105,8 @@ The sign-in return address is the page's own address (`window.location.origin`),
 
 ```
 web/
-├── src/          App.tsx  auth.ts  http.ts  styles.css
-├── src/papers/   FileList.tsx  FileView.tsx  Upload.tsx  api.ts
+├── src/          App.tsx  auth.ts  http.ts  url.ts  styles.css
+├── src/papers/   FileList.tsx  FileView.tsx  Upload.tsx  Editable.tsx  api.ts  format.ts
 └── iac/          template.yaml  samconfig.toml
 ```
 

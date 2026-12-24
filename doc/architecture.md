@@ -102,5 +102,5 @@ The CloudFront address exists only after `web` is deployed, but sign-in and file
 ## Build order
 
 1. `common`, `papers` step 1 and `web` step 1: sign in and list files.
-2. `papers` step 2: AI reading.
-3. `web` step 2: the papers screens.
+2. `web` step 2: the papers screens.
+3. `papers` step 2: AI reading. It also adds "Try again" and the note about pages not read to the screens.

@@ -106,13 +106,16 @@ def create_file(user_id: str, name: str, file_name: str, content_type: str, size
 
 
 def save_changes(before: dict, changes: dict) -> dict:
-    """Update a ready record, unless someone else changed it first."""
+    """Update a record, unless its details changed, or it was deleted, since it was read."""
+    unchanged = Attr("fileId").exists()
+    if changes.keys() - {"name"}:
+        unchanged = Attr("status").eq("ready") & Attr("fields").eq(before["fields"])
     names = {f"#{k}": k for k in changes}
     try:
         result = table.update_item(
             Key={"userId": before["userId"], "fileId": before["fileId"]},
             UpdateExpression="SET " + ", ".join(f"#{k} = :{k}" for k in changes),
-            ConditionExpression=Attr("status").eq("ready") & Attr("fields").eq(before["fields"]),
+            ConditionExpression=unchanged,
             ExpressionAttributeNames=names,
             ExpressionAttributeValues={f":{k}": v for k, v in changes.items()},
             ReturnValues="ALL_NEW",

@@ -93,7 +93,7 @@ JSON under `/api/papers`; the routes below leave that prefix out. The API receiv
 | `POST /files` | Start an upload. Body `{name, fileName, contentType, size}`; returns `{file, upload: {url, fields}}`. An empty `name` becomes the file name |
 | `GET /files` | List and filter |
 | `GET /files/{id}` | All metadata, including extracted fields |
-| `PATCH /files/{id}` | Correct details; only when `ready`. Body has any of `name`, `secondaryName`, `docType`, and `fields: {"<key>": "<new value>"}`. An empty value removes the field |
+| `PATCH /files/{id}` | Rename a file at any time, or correct its other details once it is `ready`. Body has any of `name`, `secondaryName`, `docType`, and `fields: {"<key>": "<new value>"}`. An empty value removes the field |
 | `GET /files/{id}/download` | `{url}` valid for 5 minutes. `?inline=true` returns a link for viewing |
 | `POST /files/{id}/extract` | Try extraction again; only when `failed` |
 | `DELETE /files/{id}` | Delete the file and its record |
