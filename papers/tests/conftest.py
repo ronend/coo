@@ -63,15 +63,19 @@ def call():
 
 @pytest.fixture
 def add():
-    """Store a record that has already been read, as step 2 will."""
+    """Store a document that has already been read, as step 2 will."""
     import store
 
     def save(user="alex", name="Alex passport", fields=(), **values):
-        record = store.create_file(user, name, "scan.pdf", "application/pdf", 10)
-        record.pop("expiresAt")
-        record |= {"status": "ready", "fields": list(fields), **values}
-        store.table.put_item(Item=record)
-        return record["fileId"]
+        new = {"fileName": "scan.pdf", "contentType": "application/pdf", "size": 10, "label": ""}
+        document_id = store.create_document(user, name, [new])["documentId"]
+        item = store.table.get_item(Key={"userId": user, "fileId": document_id})["Item"]
+        item.pop("expiresAt")
+        for file in item["files"].values():
+            file["arrived"] = True
+        item |= {"status": "ready", "fields": list(fields), **values}
+        store.table.put_item(Item=item)
+        return document_id
 
     return save
 

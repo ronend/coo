@@ -1,4 +1,4 @@
-// The page address holds what is on screen: the open file and the filters.
+// The page address holds what is on screen: the open document and the filters.
 import { useSyncExternalStore } from 'react';
 
 const listeners = new Set<() => void>();

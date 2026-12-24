@@ -11,9 +11,9 @@ PASSPORT = [
 
 
 def names(call, query):
-    status, body = call("GET", "/files", query=query)
+    status, body = call("GET", "/documents", query=query)
     assert status == 200
-    return {f["name"] for f in body["files"]}
+    return {f["name"] for f in body["documents"]}
 
 
 @pytest.fixture
@@ -51,22 +51,22 @@ def test_filtering(call, library, query, expected):
 
 @pytest.mark.parametrize("bad", ["issuer", "issuer:like:x", "issuer:eq:", ":eq:x"])
 def test_bad_filter(call, bad):
-    assert call("GET", "/files", query=f"filter={bad}")[0] == 400
+    assert call("GET", "/documents", query=f"filter={bad}")[0] == 400
 
 
 def test_list_shape(call, library):
-    _, body = call("GET", "/files", query="q=honda")
-    assert "fields" not in body["files"][0]
+    _, body = call("GET", "/documents", query="q=honda")
+    assert "fields" not in body["documents"][0]
     assert body["filters"] == {
         "docTypes": ["bank_statement", "passport"],
         "fieldKeys": ["expiry_date", "issuer", "note", "total_amount"],
     }
-    assert [f["name"] for f in call("GET", "/files")[1]["files"]] == ["Car", "Passport"]
+    assert [f["name"] for f in call("GET", "/documents")[1]["documents"]] == ["Car", "Passport"]
 
 
 def test_correct_a_value_and_find_it(call, add):
-    file_id = add(fields=PASSPORT)
-    status, body = call("PATCH", f"/files/{file_id}", {
+    document_id = add(fields=PASSPORT)
+    status, body = call("PATCH", f"/documents/{document_id}", {
         "name": "New name", "docType": "visa",
         "fields": {"expiry_date": "2031-01-02", "issuer": ""},
     })
@@ -80,8 +80,8 @@ def test_correct_a_value_and_find_it(call, add):
 
 
 def test_saving_unchanged_only_clears_the_check(call, add):
-    file_id = add(fields=PASSPORT)
-    _, body = call("PATCH", f"/files/{file_id}", {"fields": {"expiry_date": "2030-12-01"}})
+    document_id = add(fields=PASSPORT)
+    _, body = call("PATCH", f"/documents/{document_id}", {"fields": {"expiry_date": "2030-12-01"}})
     expiry = body["fields"][1]
     assert (expiry["check"], expiry["edited"]) == (False, False)
 
@@ -92,38 +92,38 @@ def test_saving_unchanged_only_clears_the_check(call, add):
     {"fields": {"new_key": "x"}}, {"fields": {"issuer": "x" * 501}},
 ])
 def test_invalid_corrections_change_nothing(call, add, change):
-    file_id = add(fields=PASSPORT)
-    before = call("GET", f"/files/{file_id}")[1]
-    assert call("PATCH", f"/files/{file_id}", change)[0] == 400
-    assert call("GET", f"/files/{file_id}")[1] == before
+    document_id = add(fields=PASSPORT)
+    before = call("GET", f"/documents/{document_id}")[1]
+    assert call("PATCH", f"/documents/{document_id}", change)[0] == 400
+    assert call("GET", f"/documents/{document_id}")[1] == before
 
 
 @pytest.mark.parametrize("status", ["uploading", "processing", "failed", "ready"])
-def test_any_file_can_be_renamed(call, add, status):
-    file_id = add(status=status, error="why")
-    code, body = call("PATCH", f"/files/{file_id}", {"name": "New name"})
+def test_any_document_can_be_renamed(call, add, status):
+    document_id = add(status=status, error="why")
+    code, body = call("PATCH", f"/documents/{document_id}", {"name": "New name"})
     assert (code, body["name"], body["status"], body["error"]) == (200, "New name", status, "why")
 
 
 @pytest.mark.parametrize("change", [
     {"secondaryName": "x"}, {"docType": "visa"}, {"fields": {}}, {"name": "x", "docType": "visa"},
 ])
-def test_other_details_need_a_file_that_was_read(call, add, change):
-    file_id = add(status="failed")
-    assert call("PATCH", f"/files/{file_id}", change)[0] == 409
-    assert call("GET", f"/files/{file_id}")[1]["name"] == "Alex passport"
+def test_other_details_need_a_document_that_was_read(call, add, change):
+    document_id = add(status="failed")
+    assert call("PATCH", f"/documents/{document_id}", change)[0] == 409
+    assert call("GET", f"/documents/{document_id}")[1]["name"] == "Alex passport"
 
 
-def test_renaming_doesnt_bring_back_a_deleted_file(call, add):
-    before = store.get_file("alex", add())
-    store.delete_file("alex", before["fileId"])
+def test_renaming_doesnt_bring_back_a_deleted_document(call, add):
+    before = store.get_document("alex", add())
+    store.delete_document(before)
     with pytest.raises(store.Conflict):
         store.save_changes(before, {"name": "x"})
-    assert store.list_files("alex") == []
+    assert store.list_documents("alex") == []
 
 
 def test_a_change_made_elsewhere_is_not_overwritten(call, add):
-    before = store.get_file("alex", add(fields=PASSPORT))
+    before = store.get_document("alex", add(fields=PASSPORT))
     store.save_changes(before, {"fields": PASSPORT[:1]})
     with pytest.raises(store.Conflict):
         store.save_changes(before, {"fields": PASSPORT})

@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 MAX_FILE_BYTES = 20 * 1024 * 1024
 MAX_FILES_PER_USER = 200
+MAX_FILES_PER_DOCUMENT = 10
 
 ContentType = Literal["application/pdf", "image/png", "image/jpeg"]
 DocType = Literal[
@@ -15,16 +16,33 @@ DocType = Literal[
     "contract", "bank_statement", "tax", "certificate", "letter", "other",
 ]
 Name = Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)]
+Label = Annotated[str, StringConstraints(strip_whitespace=True, max_length=50)]
 Value = Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)]
 
 
 class NewFile(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    name: Name = ""
+    label: Label = ""
     fileName: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
     contentType: ContentType
     size: int = Field(gt=0)
+
+
+class NewFiles(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    files: list[NewFile] = Field(min_length=1, max_length=MAX_FILES_PER_DOCUMENT)
+
+
+class NewDocument(NewFiles):
+    name: Name = ""
+
+
+class FileChanges(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    label: Label
 
 
 class Changes(BaseModel):

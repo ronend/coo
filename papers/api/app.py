@@ -12,7 +12,10 @@ from starlette.exceptions import HTTPException
 
 import filters
 import store
-from models import MAX_FILE_BYTES, MAX_FILES_PER_USER, Changes, NewFile, is_date
+from models import (
+    MAX_FILE_BYTES, MAX_FILES_PER_DOCUMENT, MAX_FILES_PER_USER,
+    Changes, FileChanges, NewDocument, NewFile, NewFiles, is_date,
+)
 
 
 class ApiError(Exception):
@@ -42,7 +45,7 @@ async def log_request(request: Request, call_next):
     route = request.scope.get("route")
     entry |= {
         "route": getattr(route, "path", None),
-        "fileId": request.scope.get("path_params", {}).get("file_id"),
+        **request.scope.get("path_params", {}),
         "status": response.status_code,
         "ms": round((time.monotonic() - started) * 1000),
     }
@@ -53,6 +56,11 @@ async def log_request(request: Request, call_next):
 @app.exception_handler(ApiError)
 async def on_api_error(_: Request, error: ApiError):
     return error_response(error.status, error.code, error.message)
+
+
+@app.exception_handler(store.Conflict)
+async def on_conflict(_: Request, __: store.Conflict):
+    return error_response(409, "changed", "The document was changed elsewhere. Reload and try again.")
 
 
 @app.exception_handler(RequestValidationError)
@@ -76,66 +84,82 @@ def current_user(request: Request) -> str:
 User = Annotated[str, Depends(current_user)]
 
 
-def find(user_id: str, file_id: str) -> dict:
-    record = store.get_file(user_id, file_id)
-    if not record:
-        raise ApiError(404, "not_found", "File not found.")
-    return record
+def find(user_id: str, document_id: str) -> dict:
+    document = store.get_document(user_id, document_id)
+    if not document:
+        raise ApiError(404, "not_found", "Document not found.")
+    return document
 
 
-def public(record: dict) -> dict:
-    return {k: v for k, v in record.items() if k not in ("userId", "expiresAt", "processingAt")}
+def find_file(document: dict, file_id: str) -> dict:
+    for file in document["files"]:
+        if file["fileId"] == file_id:
+            return file
+    raise ApiError(404, "not_found", "File not found.")
 
 
-@router.post("/files", status_code=201)
-def start_upload(body: NewFile, user: User):
-    if body.size > MAX_FILE_BYTES:
+def public(document: dict) -> dict:
+    hidden = ("userId", "expiresAt", "processingAt")
+    files = [{k: v for k, v in f.items() if k not in ("addedAt", "position")} for f in document["files"]]
+    return {k: v for k, v in document.items() if k not in hidden} | {"files": files}
+
+
+def check_files(user_id: str, files: list[NewFile]) -> None:
+    if any(f.size > MAX_FILE_BYTES for f in files):
         raise ApiError(413, "too_large", "Files can be up to 20 MB.")
-    if store.count_files(user) >= MAX_FILES_PER_USER:
+    if store.count_files(user_id) + len(files) > MAX_FILES_PER_USER:
         raise ApiError(409, "too_many_files", f"You can store up to {MAX_FILES_PER_USER} files.")
-    record = store.create_file(
-        user, body.name or body.fileName[:200], body.fileName, body.contentType, body.size
-    )
-    return {"file": public(record), "upload": store.upload_link(record)}
 
 
-@router.get("/files")
-def list_files(user: User, q: str = "", filter: Annotated[list[str], Query()] = []):
+def uploads(document: dict, file_ids: list[str]) -> dict:
+    """The document, and a link to upload each new file, in the order they were given."""
+    links = [
+        {"fileId": f["fileId"], **store.upload_link(document, f)}
+        for f in document["files"] if f["fileId"] in file_ids
+    ]
+    return {"document": public(document), "uploads": links}
+
+
+@router.post("/documents", status_code=201)
+def create_document(body: NewDocument, user: User):
+    check_files(user, body.files)
+    name = body.name or body.files[0].fileName.rsplit(".", 1)[0][:200] or "Untitled"
+    document = store.create_document(user, name, [f.model_dump() for f in body.files])
+    return uploads(document, [f["fileId"] for f in document["files"]])
+
+
+@router.get("/documents")
+def list_documents(user: User, q: str = "", filter: Annotated[list[str], Query()] = []):
     try:
         wanted = [filters.parse(text) for text in filter]
     except filters.BadFilter as error:
         raise ApiError(400, "invalid_filter", str(error))
-    records = store.list_files(user)
+    documents = store.list_documents(user)
     found = [
-        r for r in records
-        if filters.matches_text(r, q.strip()) and all(filters.matches(r, *w) for w in wanted)
+        d for d in documents
+        if filters.matches_text(d, q.strip()) and all(filters.matches(d, *w) for w in wanted)
     ]
     return {
-        "files": [{k: v for k, v in public(r).items() if k != "fields"} for r in found],
-        "filters": filters.choices(records),
+        "documents": [{k: v for k, v in public(d).items() if k != "fields"} for d in found],
+        "filters": filters.choices(documents),
     }
 
 
-@router.get("/files/{file_id}")
-def get_file(file_id: str, user: User):
-    return public(find(user, file_id))
+@router.get("/documents/{document_id}")
+def get_document(document_id: str, user: User):
+    return public(find(user, document_id))
 
 
-@router.patch("/files/{file_id}")
-def correct_file(file_id: str, body: Changes, user: User):
-    record = find(user, file_id)
+@router.patch("/documents/{document_id}")
+def correct_document(document_id: str, body: Changes, user: User):
+    document = find(user, document_id)
     changes = body.model_dump(exclude_unset=True)
     # The name is the user's own, so it can change at any time.
-    if record["status"] != "ready" and changes.keys() - {"name"}:
-        raise ApiError(409, "wrong_status", "Details can be corrected once the file has been read.")
+    if document["status"] != "ready" and changes.keys() - {"name"}:
+        raise ApiError(409, "wrong_status", "Details can be corrected once the document has been read.")
     if "fields" in changes:
-        changes["fields"] = corrected(record["fields"], changes["fields"])
-    if not changes:
-        return public(record)
-    try:
-        return public(store.save_changes(record, changes))
-    except store.Conflict:
-        raise ApiError(409, "changed", "The file was changed elsewhere. Reload and try again.")
+        changes["fields"] = corrected(document["fields"], changes["fields"])
+    return public(store.save_changes(document, changes) if changes else document)
 
 
 def corrected(fields: list[dict], values: dict[str, str]) -> list[dict]:
@@ -154,19 +178,46 @@ def corrected(fields: list[dict], values: dict[str, str]) -> list[dict]:
     return result
 
 
-@router.get("/files/{file_id}/download")
-def download(file_id: str, user: User, inline: bool = False):
-    record = find(user, file_id)
-    if record["status"] == "uploading":
-        raise ApiError(409, "wrong_status", "The file hasn't finished uploading.")
-    return {"url": store.download_link(record, inline)}
-
-
-@router.delete("/files/{file_id}", status_code=204)
-def delete(file_id: str, user: User):
-    find(user, file_id)
-    store.delete_file(user, file_id)
+@router.delete("/documents/{document_id}", status_code=204)
+def delete_document(document_id: str, user: User):
+    store.delete_document(find(user, document_id))
     return Response(status_code=204)
+
+
+@router.post("/documents/{document_id}/files", status_code=201)
+def add_files(document_id: str, body: NewFiles, user: User):
+    document = find(user, document_id)
+    if len(document["files"]) + len(body.files) > MAX_FILES_PER_DOCUMENT:
+        raise ApiError(409, "too_many_files", f"A document can have up to {MAX_FILES_PER_DOCUMENT} files.")
+    check_files(user, body.files)
+    return uploads(*store.add_files(document, [f.model_dump() for f in body.files]))
+
+
+@router.patch("/documents/{document_id}/files/{file_id}")
+def label_file(document_id: str, file_id: str, body: FileChanges, user: User):
+    document = find(user, document_id)
+    find_file(document, file_id)
+    return public(store.label_file(document, file_id, body.label))
+
+
+@router.delete("/documents/{document_id}/files/{file_id}")
+def delete_file(document_id: str, file_id: str, user: User):
+    document = find(user, document_id)
+    find_file(document, file_id)
+    if document["status"] == "uploading":
+        raise ApiError(409, "wrong_status", "The document hasn't finished uploading.")
+    if len(document["files"]) == 1:
+        raise ApiError(409, "last_file", "A document needs at least one file. Delete the document instead.")
+    return public(store.delete_file(document, file_id))
+
+
+@router.get("/documents/{document_id}/files/{file_id}/download")
+def download(document_id: str, file_id: str, user: User, inline: bool = False):
+    document = find(user, document_id)
+    file = find_file(document, file_id)
+    if not file["arrived"]:
+        raise ApiError(409, "wrong_status", "The file hasn't finished uploading.")
+    return {"url": store.download_link(document, file, inline)}
 
 
 app.include_router(router)

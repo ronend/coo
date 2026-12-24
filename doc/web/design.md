@@ -33,15 +33,15 @@ Browser ── CloudFront ──┬── /*             → S3 web bucket (stat
 
 ## 3. Papers screens
 
-One page with two views, using only [the papers API](../papers/design.md). The open file is in the URL as `?file=<id>`, so there is no router and no rewrite rule in CloudFront.
+One page with two views, using only [the papers API](../papers/design.md). The open document is in the URL as `?document=<id>`, so there is no router and no rewrite rule in CloudFront.
 
-While a visible file is `uploading` or `processing`, poll every 3 seconds. Fill the filter menus from the `filters` part of the list response. If a file has more pages than `pagesRead`, say so.
+While a visible document is `uploading` or `processing`, or one of its files hasn't arrived, poll every 3 seconds. Fill the filter menus from the `filters` part of the list response. If a document has more pages than `pagesRead`, say so.
 
 **List**
 
 ```
 coo                                                [Upload]  Sign out
-[ Search files…            ] [Type ▾] [Field ▾] [contains ▾] [value]
+[ Search documents…        ] [Type ▾] [Field ▾] [contains ▾] [value]
 ────────────────────────────────────────────────────────────────────
 Alex passport                                        passport
 US passport, Alex Doe, expires Dec 2030              Dec 23, 2026
@@ -49,15 +49,15 @@ US passport, Alex Doe, expires Dec 2030              Dec 23, 2026
 Car insurance                                        Reading…
 ```
 
-- **Upload** opens a small dialog: a drop zone, and a name filled in from the file name. It shows progress and closes when done.
-- Each row shows the name, the second name in muted text, type, date and status ("Reading…", or "No details" with "Try again").
-- Every file is listed and opens with its preview, even if AI hasn't read it or couldn't. Its page then shows the reason and the document, without a values panel.
+- **Upload** opens a small dialog: the document's name, filled in from the first file's name, and a drop zone for one or more files. Each file can have a label, such as "front" or "back". The dialog says that several files make one document. It shows progress and closes when done; if any file fails, nothing is kept.
+- Each row is one document. It shows the name, the number of files if there are several, the second name in muted text, type, date and status ("Reading…", or "No details" with "Try again").
+- Every document is listed and opens with its preview, even if AI hasn't read it or couldn't. Its page then shows the reason and the document, without a values panel.
 - Filters are kept in the URL.
 
-**File**
+**Document**
 
 ```
-← Files     Alex passport                         [Download] [Delete]
+← Documents  Alex passport                       [Add files] [Delete]
             US passport, Alex Doe, expires Dec 2030
 ┌───────────────────────┐   [ Find a value…             ]
 │                       │   Passport number   •••• 4492   [Show] [Edit] [Copy]
@@ -72,7 +72,8 @@ Car insurance                                        Reading…
 - Values with `check` set show "Check this" beside them. Saving, even unchanged, clears it.
 - Sensitive values show only their last four characters until "Show" is pressed. Values shorter than eight characters show dots only.
 - The preview uses the browser's own image and PDF display. "Open" shows it in a new tab, since phones show PDFs poorly inside a page.
-- On phones, the values come first and the preview sits below.
+- With several files, their previews are stacked in order, each under its label. Each file has its own Download, Open and Remove, and its label can be edited.
+- On phones, the values come first and the previews sit below.
 - Delete asks for confirmation.
 
 **Style.** Reuse organizer's color tokens and light and dark themes from its [`coo-ui-ux-spec.md`](https://github.com/ronend/organizer/blob/main/coo-ui-ux-spec.md). System font. Buttons at least 44 px on touch screens, full keyboard use, and every status shown as a word.
@@ -106,7 +107,7 @@ The sign-in return address is the page's own address (`window.location.origin`),
 ```
 web/
 ├── src/          App.tsx  auth.ts  http.ts  url.ts  styles.css
-├── src/papers/   FileList.tsx  FileView.tsx  Upload.tsx  Editable.tsx  api.ts  format.ts
+├── src/papers/   DocumentList.tsx  DocumentView.tsx  Upload.tsx  Editable.tsx  api.ts  format.ts
 └── iac/          template.yaml  samconfig.toml
 ```
 
@@ -119,3 +120,4 @@ web/
 - [ ] Upload, find a value and copy it, using only the keyboard and on a phone
 - [ ] Correct a value, reload, and find the file by the corrected value
 - [ ] Copying a hidden value doesn't reveal it
+- [ ] Upload a front and back as one document, and add and remove a file later

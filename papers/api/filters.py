@@ -8,7 +8,6 @@ BUILT_IN = {
     "doc_type": "docType",
     "created_at": "createdAt",
     "status": "status",
-    "content_type": "contentType",
 }
 
 
@@ -32,22 +31,28 @@ def matches_text(record: dict, q: str) -> bool:
     texts = [
         record["name"], record.get("secondaryName"), record.get("summary"),
         doc_type, doc_type.replace("_", " "),
+        *(f["label"] for f in record["files"]),
         *(f["value"] for f in visible_fields(record)),
     ]
     return any(q.casefold() in (text or "").casefold() for text in texts)
 
 
 def matches(record: dict, field: str, operator: str, wanted: str) -> bool:
+    if field == "content_type":
+        # A document matches when any of its files does.
+        return any(compare(f["contentType"], "text", operator, wanted) for f in record["files"])
     if field in BUILT_IN:
         value, kind = record.get(BUILT_IN[field]), "text"
-        # A plain date compares with the day a file was added, not the exact time.
+        # A plain date compares with the day a document was added, not the exact time.
         if field == "created_at" and len(wanted) == 10:
             value = value[:10]
     else:
         found = next((f for f in visible_fields(record) if f["key"] == field), None)
         value, kind = (found["value"], found["type"]) if found else (None, "text")
-    if value is None:
-        return False
+    return value is not None and compare(value, kind, operator, wanted)
+
+
+def compare(value: str, kind: str, operator: str, wanted: str) -> bool:
     if operator == "contains":
         return wanted.casefold() in value.casefold()
 

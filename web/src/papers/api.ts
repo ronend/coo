@@ -13,24 +13,41 @@ export interface Field {
   edited: boolean;
 }
 
-export interface PaperFile {
+/** One file of a document, such as the front of a card. */
+export interface DocumentFile {
   fileId: string;
+  label: string;
+  contentType: string;
+  arrived: boolean;
+}
+
+export interface PaperDocument {
+  documentId: string;
   name: string;
   secondaryName: string | null;
-  originalFileName: string;
-  contentType: string;
   createdAt: string;
   status: Status;
   error: string | null;
   docType: string | null;
   summary: string | null;
+  files: DocumentFile[];
 }
 
-export type FileDetails = PaperFile & { fields: Field[] };
+export type DocumentDetails = PaperDocument & { fields: Field[] };
 
-export interface FileList {
-  files: PaperFile[];
+export interface DocumentList {
+  documents: PaperDocument[];
   filters: { docTypes: string[]; fieldKeys: string[] };
+}
+
+export interface NewFile {
+  file: File;
+  label: string;
+}
+
+interface Started {
+  document: DocumentDetails;
+  uploads: { fileId: string; url: string; fields: Record<string, string> }[];
 }
 
 export interface Changes {
@@ -40,44 +57,80 @@ export interface Changes {
   fields?: Record<string, string>;
 }
 
-const FILES = '/api/papers/files';
+const DOCUMENTS = '/api/papers/documents';
 const json = (method: string, body: unknown): RequestInit => ({
   method,
   headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify(body),
 });
+const describe = (files: NewFile[]) =>
+  files.map(({ file, label }) => ({ fileName: file.name, contentType: file.type, size: file.size, label }));
 
-export const listFiles = (query: URLSearchParams) => request<FileList>(`${FILES}?${query}`);
-export const getFile = (id: string) => request<FileDetails>(`${FILES}/${id}`);
-export const correctFile = (id: string, changes: Changes) => request<FileDetails>(`${FILES}/${id}`, json('PATCH', changes));
-export const deleteFile = (id: string) => request<void>(`${FILES}/${id}`, { method: 'DELETE' });
-export const getLink = (id: string, inline: boolean) =>
-  request<{ url: string }>(`${FILES}/${id}/download${inline ? '?inline=true' : ''}`).then((r) => r.url);
+/** True while the page should keep asking for news. */
+export const isWaiting = (d: PaperDocument) =>
+  d.status === 'uploading' || d.status === 'processing' || d.files.some((f) => !f.arrived);
 
-/** Register a file, then send it straight to S3. */
-export async function uploadFile(
-  file: File, name: string, onProgress: (percent: number) => void, signal: AbortSignal,
-): Promise<void> {
-  const started = await request<{ file: PaperFile; upload: { url: string; fields: Record<string, string> } }>(
-    FILES, json('POST', { name, fileName: file.name, contentType: file.type, size: file.size }),
-  );
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const form = new FormData();
-      for (const [key, value] of Object.entries(started.upload.fields)) form.append(key, value);
-      form.append('file', file);
-      const failed = () => reject(new Error("The upload didn't finish. Try again."));
-      const xhr = new XMLHttpRequest(); // fetch can't report upload progress
-      xhr.upload.onprogress = (e) => onProgress(Math.round((e.loaded / e.total) * 100));
-      xhr.onload = () => (xhr.status < 300 ? resolve() : failed());
-      xhr.onerror = xhr.onabort = failed;
-      signal.addEventListener('abort', () => xhr.abort());
-      xhr.open('POST', started.upload.url);
-      if (signal.aborted) failed();
-      else xhr.send(form);
-    });
-  } catch (error) {
-    await deleteFile(started.file.fileId).catch(() => {}); // else it expires after a day
+export const listDocuments = (query: URLSearchParams) => request<DocumentList>(`${DOCUMENTS}?${query}`);
+export const getDocument = (id: string) => request<DocumentDetails>(`${DOCUMENTS}/${id}`);
+export const correctDocument = (id: string, changes: Changes) =>
+  request<DocumentDetails>(`${DOCUMENTS}/${id}`, json('PATCH', changes));
+export const deleteDocument = (id: string) => request<void>(`${DOCUMENTS}/${id}`, { method: 'DELETE' });
+
+export const labelFile = (id: string, fileId: string, label: string) =>
+  request<DocumentDetails>(`${DOCUMENTS}/${id}/files/${fileId}`, json('PATCH', { label }));
+export const deleteFile = (id: string, fileId: string) =>
+  request<DocumentDetails>(`${DOCUMENTS}/${id}/files/${fileId}`, { method: 'DELETE' });
+export const getLink = (id: string, fileId: string, inline: boolean) =>
+  request<{ url: string }>(`${DOCUMENTS}/${id}/files/${fileId}/download${inline ? '?inline=true' : ''}`)
+    .then((r) => r.url);
+
+type Progress = (percent: number) => void;
+
+/** Save files as one new document. If any of them fails, nothing is kept. */
+export async function createDocument(name: string, files: NewFile[], onProgress: Progress, signal: AbortSignal) {
+  const started = await request<Started>(DOCUMENTS, json('POST', { name, files: describe(files) }));
+  const { documentId } = started.document;
+  await sendAll(started, files, onProgress, signal).catch(async (error) => {
+    await deleteDocument(documentId).catch(() => {});
     throw error;
+  });
+}
+
+/** Add files to a document. If any of them fails, none is added. */
+export async function addFiles(id: string, files: NewFile[], onProgress: Progress, signal: AbortSignal) {
+  const started = await request<Started>(`${DOCUMENTS}/${id}/files`, json('POST', { files: describe(files) }));
+  await sendAll(started, files, onProgress, signal).catch(async (error) => {
+    for (const { fileId } of started.uploads) await deleteFile(id, fileId).catch(() => {});
+    throw error;
+  });
+}
+
+/** Send files straight to S3, one after another. */
+async function sendAll({ uploads }: Started, files: NewFile[], onProgress: Progress, signal: AbortSignal) {
+  const total = files.reduce((sum, { file }) => sum + file.size, 0);
+  let done = 0;
+  for (const [index, { url, fields }] of uploads.entries()) {
+    const { file } = files[index];
+    await send(url, fields, file, signal, (share) => onProgress(Math.round(((done + share * file.size) / total) * 100)));
+    done += file.size;
   }
+}
+
+function send(
+  url: string, fields: Record<string, string>, file: File, signal: AbortSignal, onProgress: (share: number) => void,
+) {
+  return new Promise<void>((resolve, reject) => {
+    const form = new FormData();
+    for (const [key, value] of Object.entries(fields)) form.append(key, value);
+    form.append('file', file);
+    const failed = () => reject(new Error("The upload didn't finish. Try again."));
+    const xhr = new XMLHttpRequest(); // fetch can't report upload progress
+    xhr.upload.onprogress = (e) => onProgress(e.loaded / e.total);
+    xhr.onload = () => (xhr.status < 300 ? resolve() : failed());
+    xhr.onerror = xhr.onabort = failed;
+    signal.addEventListener('abort', () => xhr.abort());
+    xhr.open('POST', url);
+    if (signal.aborted) failed();
+    else xhr.send(form);
+  });
 }

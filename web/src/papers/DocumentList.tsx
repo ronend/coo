@@ -1,6 +1,6 @@
 import { useEffect, useState, type MouseEvent } from 'react';
 import { go, useParams, withParams } from '../url';
-import { listFiles, type FileList as Result, type PaperFile } from './api';
+import { isWaiting, listDocuments, type DocumentList as Result, type PaperDocument } from './api';
 import { STATUS, day, words } from './format';
 
 const OPERATORS = { contains: 'contains', eq: 'is', lt: 'is before / under', gt: 'is after / over' };
@@ -15,7 +15,7 @@ function toQuery(params: URLSearchParams): string {
   return query.toString();
 }
 
-export function FileList({ version, onUpload }: { version: number; onUpload: () => void }) {
+export function DocumentList({ version, onUpload }: { version: number; onUpload: () => void }) {
   const params = useParams();
   const query = toQuery(params);
   const [result, setResult] = useState<Result>();
@@ -26,13 +26,12 @@ export function FileList({ version, onUpload }: { version: number; onUpload: () 
     let timer = 0;
     let current = true;
     const load = () =>
-      listFiles(new URLSearchParams(query)).then(
+      listDocuments(new URLSearchParams(query)).then(
         (next) => {
           if (!current) return;
           setResult(next);
           setError('');
-          const waiting = next.files.some((f) => f.status === 'uploading' || f.status === 'processing');
-          if (waiting) timer = window.setTimeout(load, 3000);
+          if (next.documents.some(isWaiting)) timer = window.setTimeout(load, 3000);
         },
         (e: Error) => current && setError(e.message),
       );
@@ -45,7 +44,7 @@ export function FileList({ version, onUpload }: { version: number; onUpload: () 
 
   const set = (changes: Record<string, string>) => go(withParams(changes), true);
   const get = (name: string) => params.get(name) ?? '';
-  // Keep a chosen option in its menu even if no file has it any more.
+  // Keep a chosen option in its menu even if no document has it any more.
   const options = (found: string[] = [], chosen: string) =>
     (chosen && !found.includes(chosen) ? [chosen, ...found] : found).map((key) => (
       <option key={key} value={key}>{words(key)}</option>
@@ -55,7 +54,7 @@ export function FileList({ version, onUpload }: { version: number; onUpload: () 
     <>
       <search className="filters">
         <input
-          type="search" className="wide" placeholder="Search files…" aria-label="Search files"
+          type="search" className="wide" placeholder="Search documents…" aria-label="Search documents"
           value={get('q')} onChange={(e) => set({ q: e.target.value })}
         />
         <select aria-label="Type" value={get('type')} onChange={(e) => set({ type: e.target.value })}>
@@ -89,40 +88,42 @@ export function FileList({ version, onUpload }: { version: number; onUpload: () 
         </div>
       ) : !result ? (
         <Skeleton />
-      ) : result.files.length > 0 ? (
-        <ul className="files">{result.files.map((file) => <Row key={file.fileId} file={file} />)}</ul>
+      ) : result.documents.length > 0 ? (
+        <ul className="files">{result.documents.map((d) => <Row key={d.documentId} document={d} />)}</ul>
       ) : query ? (
         <div className="notice">
-          <p>No files match.</p>
+          <p>No documents match.</p>
           <button onClick={() => go('/', true)}>Clear filters</button>
         </div>
       ) : (
         <div className="notice">
-          <p>No files yet. Upload a passport, a bill or any other document to start.</p>
-          <button className="primary" onClick={onUpload}>Upload a file</button>
+          <p>No documents yet. Upload a passport, a bill or anything else to start.</p>
+          <button className="primary" onClick={onUpload}>Upload a document</button>
         </div>
       )}
     </>
   );
 }
 
-function Row({ file }: { file: PaperFile }) {
-  const url = withParams({ file: file.fileId });
+function Row({ document }: { document: PaperDocument }) {
+  const url = withParams({ document: document.documentId });
   function open(event: MouseEvent) {
     if (event.metaKey || event.ctrlKey || event.shiftKey) return; // open in a new tab
     event.preventDefault();
     go(url);
   }
-  const status = STATUS[file.status];
+  const status = STATUS[document.status];
   return (
     <li>
       <a href={url} onClick={open}>
-        <span className="name">{file.name}</span>
+        <span className="name">{document.name}</span>
         <span className={status ? 'side muted' : 'side'}>
-          {status || (file.docType && words(file.docType))}
+          {status || (document.docType && words(document.docType))}
         </span>
-        <span className="muted second">{file.secondaryName}</span>
-        <span className="muted side">{day(file.createdAt)}</span>
+        <span className="muted second">
+          {[document.secondaryName, document.files.length > 1 && `${document.files.length} files`].filter(Boolean).join(' · ')}
+        </span>
+        <span className="muted side">{day(document.createdAt)}</span>
       </a>
     </li>
   );
@@ -130,7 +131,7 @@ function Row({ file }: { file: PaperFile }) {
 
 function Skeleton() {
   return (
-    <div role="status" aria-label="Loading files">
+    <div role="status" aria-label="Loading documents">
       <ul className="files" aria-hidden="true">
         {[60, 45, 70, 50].map((width) => (
           <li key={width} className="skeleton">

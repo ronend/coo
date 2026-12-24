@@ -1,0 +1,268 @@
+import { useEffect, useState } from 'react';
+import { go, withParams } from '../url';
+import {
+  correctDocument, deleteDocument, deleteFile, getDocument, getLink, isWaiting, labelFile,
+  type Changes, type DocumentDetails, type DocumentFile, type Field,
+} from './api';
+import { Editable } from './Editable';
+import { DOC_TYPES, STATUS, day, masked, words } from './format';
+import { Upload } from './Upload';
+
+const MAX_FILES = 10;
+const back = () => go(withParams({ document: '' }));
+
+export function DocumentView({ id }: { id: string }) {
+  const [document, setDocument] = useState<DocumentDetails>();
+  const [error, setError] = useState('');
+  const [adding, setAdding] = useState(false);
+  const [version, setVersion] = useState(0); // goes up when files were added
+
+  useEffect(() => {
+    let timer = 0;
+    let current = true;
+    const load = () =>
+      getDocument(id).then(
+        (next) => {
+          if (!current) return;
+          setDocument(next);
+          if (isWaiting(next)) timer = window.setTimeout(load, 3000);
+        },
+        (e: Error) => current && setError(e.message),
+      );
+    load();
+    return () => {
+      current = false;
+      window.clearTimeout(timer);
+    };
+  }, [id, version]);
+
+  async function remove() {
+    if (!window.confirm(`Delete “${document!.name}”?`)) return;
+    setError('');
+    try {
+      await deleteDocument(id);
+      back();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+  const save = async (changes: Changes) => setDocument(await correctDocument(id, changes));
+
+  const backButton = <button className="small" onClick={back}>← Documents</button>;
+  if (!document) {
+    return (
+      <>
+        {backButton}
+        {error
+          ? <p role="alert" className="notice">{error}</p>
+          : <div role="status" aria-label="Loading document" className="skeleton page"><span /><span /><span /></div>}
+      </>
+    );
+  }
+
+  const { files, status } = document;
+  const ready = status === 'ready';
+  const previews = (
+    <div className="previews">
+      {files.map((file, index) => (
+        <FileView key={file.fileId} document={document} file={file} index={index} onChange={setDocument} />
+      ))}
+    </div>
+  );
+
+  return (
+    <article>
+      <div className="bar">
+        {backButton}
+        <div className="actions">
+          <button disabled={status === 'uploading' || files.length >= MAX_FILES} onClick={() => setAdding(true)}>
+            Add files
+          </button>
+          <button className="danger" onClick={remove}>Delete</button>
+        </div>
+      </div>
+      {error && <p role="alert" className="bad">{error}</p>}
+
+      <Editable label="name" value={document.name} required maxLength={200} onSave={(name) => save({ name })}>
+        {(edit) => <div className="line"><h2>{document.name}</h2>{edit}</div>}
+      </Editable>
+      {ready && (
+        <>
+          <Editable
+            label="second name" value={document.secondaryName ?? ''} maxLength={200}
+            onSave={(secondaryName) => save({ secondaryName })}
+          >
+            {(edit) => <div className="line muted"><span>{document.secondaryName || 'No second name'}</span>{edit}</div>}
+          </Editable>
+          <Editable
+            label="type" value={document.docType ?? 'other'} options={DOC_TYPES.map((t) => ({ value: t, label: words(t) }))}
+            onSave={(docType) => save({ docType })}
+          >
+            {(edit) => <div className="line muted"><span>{words(document.docType ?? 'other')}</span>{edit}</div>}
+          </Editable>
+          {document.summary && <p>{document.summary}</p>}
+        </>
+      )}
+      <p className="muted">
+        Added {day(document.createdAt)}{files.length > 1 && ` · ${files.length} files`}
+      </p>
+
+      {ready ? (
+        <div className="columns">
+          <section aria-label="Details">
+            <Values fields={document.fields} onSave={(key, value) => save({ fields: { [key]: value } })} />
+          </section>
+          {previews}
+        </div>
+      ) : (
+        // Not read, or not yet: the document itself is what there is to see.
+        <>
+          <p role="status">{[STATUS[status], document.error].filter(Boolean).join('. ')}</p>
+          {previews}
+        </>
+      )}
+      {adding && (
+        <Upload
+          documentId={id} room={MAX_FILES - files.length}
+          onClose={() => setAdding(false)} onDone={() => setVersion(version + 1)}
+        />
+      )}
+    </article>
+  );
+}
+
+function Values({ fields, onSave }: { fields: Field[]; onSave: (key: string, value: string) => Promise<void> }) {
+  const [find, setFind] = useState('');
+  const text = find.trim().toLowerCase();
+  const shown = fields.filter((f) =>
+    [f.label, f.value, f.type === 'date' ? day(f.value) : ''].some((part) => part.toLowerCase().includes(text)));
+  return (
+    <>
+      <input type="search" className="wide" placeholder="Find a value…" aria-label="Find a value"
+        value={find} onChange={(e) => setFind(e.target.value)} />
+      <ul className="values">
+        {shown.map((field) => <Value key={field.key} field={field} onSave={(value) => onSave(field.key, value)} />)}
+      </ul>
+      {shown.length === 0 && <p className="muted">{fields.length ? 'No values match.' : 'No values were found.'}</p>}
+      <p className="muted">Read by AI. Check against the document.</p>
+    </>
+  );
+}
+
+function Value({ field, onSave }: { field: Field; onSave: (value: string) => Promise<void> }) {
+  const [visible, setVisible] = useState(false);
+  const [copied, setCopied] = useState('');
+
+  async function copy() {
+    const done = await navigator.clipboard.writeText(field.value).then(() => 'Copied', () => "Couldn't copy");
+    setCopied(done);
+    window.setTimeout(() => setCopied(''), 1500);
+  }
+
+  const text = field.sensitive && !visible ? masked(field.value) : field.type === 'date' ? day(field.value) : field.value;
+  return (
+    <li>
+      <div className="muted label">
+        {field.label}
+        {field.check && <span className="tag warn">Check this</span>}
+        {field.edited && <span className="tag">Edited</span>}
+      </div>
+      <Editable
+        label={field.label} value={field.value} onSave={onSave}
+        placeholder={field.type === 'date' ? 'YYYY-MM-DD' : 'Leave empty to remove'}
+      >
+        {(edit) => (
+          <div className="line">
+            <span className="value">{text}</span>
+            {field.sensitive && (
+              <button className="small" aria-label={`${visible ? 'Hide' : 'Show'} ${field.label}`} onClick={() => setVisible(!visible)}>
+                {visible ? 'Hide' : 'Show'}
+              </button>
+            )}
+            {edit}
+            <button className="small" aria-label={copied ? undefined : `Copy ${field.label}`} aria-live="polite" onClick={copy}>
+              {copied || 'Copy'}
+            </button>
+          </div>
+        )}
+      </Editable>
+    </li>
+  );
+}
+
+interface FileProps {
+  document: DocumentDetails;
+  file: DocumentFile;
+  index: number;
+  onChange: (document: DocumentDetails) => void;
+}
+
+function FileView({ document, file, index, onChange }: FileProps) {
+  const [url, setUrl] = useState('');
+  const [error, setError] = useState('');
+  const { documentId } = document;
+  const { fileId, arrived } = file;
+  const several = document.files.length > 1;
+  const title = file.label || (several ? `File ${index + 1}` : '');
+  const about = title || 'file'; // tells the buttons of several files apart
+
+  useEffect(() => {
+    if (arrived) getLink(documentId, fileId, true).then(setUrl, (e: Error) => setError(e.message));
+  }, [documentId, fileId, arrived]);
+
+  const attempt = (action: () => Promise<void>) => {
+    setError('');
+    action().catch((e: Error) => setError(e.message));
+  };
+
+  // Links last five minutes, so get a new one each time. The tab opens first,
+  // because browsers block tabs that open after waiting.
+  async function open() {
+    const tab = window.open('about:blank');
+    if (tab) tab.opener = null;
+    try {
+      const fresh = await getLink(documentId, fileId, true);
+      if (tab) tab.location.href = fresh;
+      else window.location.assign(fresh);
+    } catch (e) {
+      tab?.close();
+      throw e;
+    }
+  }
+
+  async function remove() {
+    if (window.confirm(`Remove “${about}” from this document?`)) onChange(await deleteFile(documentId, fileId));
+  }
+
+  return (
+    <section aria-label={title || 'Document'} className="preview">
+      <Editable
+        label={`label of ${about}`} value={file.label} maxLength={50} placeholder="Label, such as front"
+        onSave={async (label) => onChange(await labelFile(documentId, fileId, label))}
+      >
+        {(edit) => (several || file.label ? <div className="line"><h3>{title}</h3>{edit}</div> : null)}
+      </Editable>
+      {!arrived && <p className="muted">Uploading…</p>}
+      {url && (file.contentType === 'application/pdf'
+        ? <iframe src={url} title={title || document.name} />
+        : <img src={url} alt={title || document.name} />)}
+      {error && <p role="alert" className="bad">{error}</p>}
+      {arrived && (
+        <div className="line">
+          <button
+            className="small" aria-label={`Download ${about}`}
+            onClick={() => attempt(async () => window.location.assign(await getLink(documentId, fileId, false)))}
+          >
+            Download
+          </button>
+          <button className="small" aria-label={`Open ${about} in a new tab`} onClick={() => attempt(open)}>
+            Open in a new tab
+          </button>
+          {several && document.status !== 'uploading' && (
+            <button className="small danger" aria-label={`Remove ${about}`} onClick={() => attempt(remove)}>Remove</button>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
