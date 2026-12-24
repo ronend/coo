@@ -66,7 +66,7 @@ Resources:
             Override: true
             ContentSecurityPolicy: !Sub >-
               default-src 'self';
-              connect-src 'self' https://${CognitoDomain} https://${PapersFilesDomain};
+              connect-src 'self' https://${CognitoDomain} https://cognito-idp.${AWS::Region}.amazonaws.com https://${PapersFilesDomain};
               img-src 'self' https://${PapersFilesDomain};
               frame-src https://${PapersFilesDomain};
               object-src 'none';

@@ -9,7 +9,7 @@ Design brief for Claude Code. `web` is the one UI for all coo services. It is a 
 ```
 Browser ── CloudFront ──┬── /*             → S3 web bucket (static UI)
    │                    └── /api/papers/*  → papers API Gateway
-   ├── sign-in ── Cognito hosted pages (coo-common)
+   ├── sign-in ── Cognito (coo-common)
    └── direct upload and download, short-lived links ── papers files bucket
 ```
 
@@ -28,11 +28,12 @@ Browser ── CloudFront ──┬── /*             → S3 web bucket (stat
 
 | Area | Rule |
 | --- | --- |
-| Sign-in | Authorization code with PKCE and `state`, done by the browser directly with Cognito. The access token lasts 1 hour and is kept in memory only, never in `localStorage`. coo shows its own small sign-in page first, then Cognito's. Reloading within an hour of signing in goes through Cognito without a prompt |
-| Trusted device | A checkbox on coo's sign-in page, before Cognito's. It keeps the user signed in for 30 days, without a password or code. It stores Cognito's refresh token in `localStorage`. Signing out revokes and removes it. It never happens unless the user asks |
+| Sign-in | coo's own form: email and password with a "Trust this device" checkbox, then the authenticator code. They go straight to Cognito and are never stored or sent to a coo service. A forgotten password and a new user's first sign-in use Cognito's hosted pages, with PKCE and `state` |
+| Staying signed in | The access token lasts 1 hour. It is kept in `sessionStorage`, so a reload in the same tab doesn't ask again |
+| Trusted device | Keeps the user signed in for 30 days without a password or code, by storing Cognito's refresh token in `localStorage`. Signing out revokes and removes it. It never happens unless the user ticks the box |
 | Browser | Security headers from CloudFront: HSTS, `nosniff`, `no-referrer`, and a content policy that allows only the app itself, the Cognito domain and the papers files bucket |
 
-**Why not Cognito's own remembered devices.** They work only for apps with their own password form, not with the hosted sign-in pages.
+**Why our own form.** Cognito's hosted page can't have an extra checkbox. The cost: the page now handles the password, so a harmful script in it could read one. Keep the content policy strict and load no outside scripts.
 
 **A lost or stolen trusted device.** Anyone who can unlock it can open the documents. Run `aws cognito-idp admin-user-global-sign-out` for the user: it ends every device's trust, and access stops within an hour.
 
@@ -111,7 +112,7 @@ The sign-in return address is the page's own address (`window.location.origin`),
 
 ```
 web/
-├── src/          App.tsx  auth.ts  http.ts  url.ts  styles.css
+├── src/          App.tsx  SignIn.tsx  auth.ts  http.ts  url.ts  styles.css
 ├── src/papers/   DocumentList.tsx  DocumentView.tsx  Upload.tsx  Editable.tsx  api.ts  format.ts
 └── iac/          template.yaml  samconfig.toml
 ```
@@ -119,7 +120,7 @@ web/
 **Step 1: sign-in and hosting.** The stack, the workflow, sign-in, and a page that lists file names from the papers API.
 - [ ] A push to `main` that changes `web/` deploys the UI and nothing else
 - [ ] Signing in and out works, and the page lists the user's own files
-- [ ] No token in `localStorage` or `sessionStorage`, except the refresh token on a trusted device
+- [ ] The refresh token is stored only on a trusted device, and the password never
 
 **Step 2: papers screens.**
 - [ ] Upload, find a value and copy it, using only the keyboard and on a phone

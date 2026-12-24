@@ -53,11 +53,27 @@ header {
   justify-content: space-between;
 }
 
-.sign-in { max-width: 360px; padding-top: 15vh; }
-.sign-in label { display: flex; align-items: center; gap: 10px; min-height: 44px; margin-top: 16px; font-weight: 500; }
-.sign-in input { width: 20px; height: 20px; min-height: 0; margin: 0; }
-.sign-in p { margin: 0 0 20px; }
-.sign-in button { width: 100%; }
+.sign-in { max-width: 392px; padding-top: 10vh; }
+.sign-in form {
+  display: grid;
+  gap: 16px;
+  margin-top: 16px;
+  padding: 24px;
+  border: 1px solid var(--hairline);
+  border-radius: 18px;
+}
+.sign-in label { display: grid; gap: 4px; }
+.sign-in p { margin: 0; }
+.sign-in .check { display: flex; align-items: center; gap: 10px; min-height: 32px; }
+.sign-in .check input { width: 20px; height: 20px; min-height: 0; margin: 0; }
+.sign-in .link {
+  justify-self: start;
+  min-height: 0;
+  padding: 0;
+  background: none;
+  color: var(--accent);
+  text-decoration: underline;
+}
 
 h1 { margin: 0; font-size: 20px; font-weight: 600; }
 
