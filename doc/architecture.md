@@ -48,7 +48,7 @@ coo/
 | `coo-common` | The Cognito user pool, its hosted sign-in pages and the UI's app client |
 | `papers-app` | The papers API, extraction, table and files bucket |
 | `coo-web` | The web bucket and CloudFront |
-| `coo-common-github-oidc`, `papers-github-oidc`, `coo-web-github-oidc` | One deploy role for each stack above. Deployed by hand |
+| `coo-github-oidc` | The GitHub OIDC provider and one deploy role for each stack above. Deployed by hand |
 
 **Accounts.** Self sign-up is off (`AllowAdminCreateUserOnly: true`). Authenticator-app MFA is required. Passwords have 12 characters or more. Cognito is free up to 10,000 monthly users.
 
@@ -64,11 +64,11 @@ coo/
 
 **Protect the pool.** Replacing it would lose every account and change the user IDs that all data is stored under. Turn on deletion protection and set `DeletionPolicy` and `UpdateReplacePolicy` to `Retain`.
 
-**Names.** AWS names start with `papers-`, `coo-common-` or `coo-web-`. Never use a bare `coo-` prefix: organizer already uses it (`coo-files-<account id>`).
+**Names.** AWS names start with `papers-`, `coo-common-` or `coo-web-`. Deploy roles are named `coo-deploy-*`.
 
 ## CI/CD
 
-There are three workflows, one per stack, modeled on the working ones in [`ronend/organizer`](https://github.com/ronend/organizer/tree/main/.github/workflows). Also start from organizer's `iac/github-oidc.yaml` and `iac/samconfig.toml`.
+There are three workflows, one per stack, modeled on the working ones in [`ronend/organizer`](https://github.com/ronend/organizer/tree/main/.github/workflows). Also start from organizer's `iac/samconfig.toml`, and set `s3_prefix` to the stack name; each deploy role can use only that folder in SAM's deployment bucket.
 
 | Workflow | Runs on a push to `main` that changes | GitHub Environment |
 | --- | --- | --- |
@@ -83,7 +83,8 @@ There are three workflows, one per stack, modeled on the working ones in [`ronen
 - Every workflow can also be started by hand (`workflow_dispatch`) and signs in to AWS with OIDC (`id-token: write`, `contents: read`). There are no stored AWS keys and no staging copy.
 - Only `main` can deploy to an environment. The AWS roles trust the environment, not a branch, so this rule is what keeps other branches out.
 - Each environment has the variable `AWS_DEPLOY_ROLE_ARN`. `APP_URL`, the CloudFront address, is a repository variable, since both `common` and `papers` need it. These are variables, not secrets.
-- `common/github-oidc.yaml` takes the name as a parameter and is deployed once per stack. Unlike organizer's role, which can reach every bucket, table and Lambda in the account, each role is limited to its own name prefix wherever AWS allows it, plus SAM's deployment bucket and stack.
+- `common/github-oidc.yaml` creates one deploy role per stack. Each is limited to its own stack and name prefix wherever AWS allows it, and can only update a stack that was first deployed by hand. When a workflow needs a new permission, add it there and deploy that stack again by hand.
+- GitHub identifies this repository to AWS with ID numbers: `repo:ronend@2045898/coo@1509660681:environment:<name>`. Organizer's older format, without the numbers, is refused.
 - Only the `common` role can change the user pool or its app client.
 - The workflows don't wait for each other. When a change needs more than one part, push in the order `common`, `papers`, `web`, and let each finish.
 
@@ -93,7 +94,7 @@ There are three workflows, one per stack, modeled on the working ones in [`ronen
 
 The CloudFront address exists only after `web` is deployed, but sign-in and file uploads need it. So `common` and `papers` are deployed twice.
 
-1. Deploy `common/github-oidc.yaml` by hand three times, once per stack. An AWS account can have only one GitHub OIDC provider. If organizer already created it, set `CreateOIDCProvider=false` and pass its ARN; otherwise do that from the second time on.
+1. Deploy `common/github-oidc.yaml` by hand, once, as the stack `coo-github-oidc`. The command is at the top of the file. coo has its own AWS account, separate from organizer's.
 2. Deploy locally with `sam deploy`, in this order: `coo-common` and `papers-app` with `AppUrl` empty (after `sam build --use-container` for `papers`), then `coo-web`. SAM creates its own deployment bucket (`resolve_s3 = true`).
 3. In GitHub, create the three environments, allow only `main` to deploy to each, and set their variables. Set the repository variable `APP_URL` to the CloudFront address.
 4. Run the three workflows by hand, in the order `common`, `papers`, `web`. Sign-in and uploads work after this.
