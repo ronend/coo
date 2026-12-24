@@ -1,0 +1,77 @@
+"""Search and filtering, done in code over all of a user's records."""
+
+import re
+
+OPERATORS = ("eq", "contains", "lt", "gt")
+BUILT_IN = {
+    "name": "name",
+    "doc_type": "docType",
+    "created_at": "createdAt",
+    "status": "status",
+    "content_type": "contentType",
+}
+
+
+class BadFilter(ValueError):
+    pass
+
+
+def parse(text: str) -> tuple[str, str, str]:
+    parts = text.split(":", 2)
+    if len(parts) != 3 or not parts[0] or not parts[2] or parts[1] not in OPERATORS:
+        raise BadFilter("A filter looks like field:operator:value, with eq, contains, lt or gt.")
+    return parts[0], parts[1], parts[2]
+
+
+def visible_fields(record: dict) -> list[dict]:
+    return [f for f in record.get("fields") or [] if not f["sensitive"]]
+
+
+def matches_text(record: dict, q: str) -> bool:
+    doc_type = record.get("docType") or ""
+    texts = [
+        record["name"], record.get("secondaryName"), record.get("summary"),
+        doc_type, doc_type.replace("_", " "),
+        *(f["value"] for f in visible_fields(record)),
+    ]
+    return any(q.casefold() in (text or "").casefold() for text in texts)
+
+
+def matches(record: dict, field: str, operator: str, wanted: str) -> bool:
+    if field in BUILT_IN:
+        value, kind = record.get(BUILT_IN[field]), "text"
+        # A plain date compares with the day a file was added, not the exact time.
+        if field == "created_at" and len(wanted) == 10:
+            value = value[:10]
+    else:
+        found = next((f for f in visible_fields(record) if f["key"] == field), None)
+        value, kind = (found["value"], found["type"]) if found else (None, "text")
+    if value is None:
+        return False
+    if operator == "contains":
+        return wanted.casefold() in value.casefold()
+
+    a, b = value.casefold(), wanted.casefold()
+    if kind == "number":
+        numbers = _number(value), _number(wanted)
+        if None not in numbers:
+            a, b = numbers
+        elif operator != "eq":
+            return False
+    return {"eq": a == b, "lt": a < b, "gt": a > b}[operator]
+
+
+def _number(text: str) -> float | None:
+    """The number in a printed value such as "$1,234.50"."""
+    try:
+        return float(re.sub(r"[^\d.\-]", "", text))
+    except ValueError:
+        return None
+
+
+def choices(records: list[dict]) -> dict:
+    """What the UI can offer in its filter menus."""
+    return {
+        "docTypes": sorted({r["docType"] for r in records if r.get("docType")}),
+        "fieldKeys": sorted({f["key"] for r in records for f in visible_fields(r)}),
+    }

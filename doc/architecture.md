@@ -95,7 +95,7 @@ There are three workflows, one per stack, modeled on the working ones in [`ronen
 The CloudFront address exists only after `web` is deployed, but sign-in and file uploads need it. So `common` and `papers` are deployed twice.
 
 1. Deploy `common/github-oidc.yaml` by hand, once, as the stack `coo-github-oidc`. The command is at the top of the file. coo has its own AWS account, separate from organizer's.
-2. Deploy locally with `sam deploy`, in this order: `coo-common` and `papers-app` with `AppUrl` empty (after `sam build --use-container` for `papers`), then `coo-web`. SAM creates its own deployment bucket (`resolve_s3 = true`).
+2. Deploy locally with `sam deploy`, in this order: `coo-common` and `papers-app` with `AppUrl` empty (after `sam build --use-container` for `papers`), then `coo-web`. For `papers`, also pass `AlertEmail`, the address for the budget alert; later deploys keep it, so it never goes in the repository. SAM creates its own deployment bucket (`resolve_s3 = true`). Do this before pushing the workflows, which can only update existing stacks.
 3. In GitHub, create the three environments, allow only `main` to deploy to each, and set their variables. Set the repository variable `APP_URL` to the CloudFront address.
 4. Run the three workflows by hand, in the order `common`, `papers`, `web`. Sign-in and uploads work after this.
 

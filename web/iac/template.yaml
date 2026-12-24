@@ -1,0 +1,127 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: coo-web - the UI for all coo services
+
+Parameters:
+  CognitoDomain:
+    Type: AWS::SSM::Parameter::Value<String>
+    Default: /coo/common/cognito-domain
+  PapersApiDomain:
+    Type: AWS::SSM::Parameter::Value<String>
+    Default: /coo/papers/api-domain
+  PapersFilesDomain:
+    Type: AWS::SSM::Parameter::Value<String>
+    Default: /coo/papers/files-domain
+
+Resources:
+  WebBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub 'coo-web-${AWS::AccountId}'
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  WebBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref WebBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:GetObject
+            Resource: !Sub '${WebBucket.Arn}/*'
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub 'arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}'
+
+  OriginAccess:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: coo-web
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  SecurityHeaders:
+    Type: AWS::CloudFront::ResponseHeadersPolicy
+    Properties:
+      ResponseHeadersPolicyConfig:
+        Name: coo-web-security
+        SecurityHeadersConfig:
+          StrictTransportSecurity:
+            AccessControlMaxAgeSec: 31536000
+            Override: true
+          ContentTypeOptions:
+            Override: true
+          ReferrerPolicy:
+            ReferrerPolicy: no-referrer
+            Override: true
+          ContentSecurityPolicy:
+            Override: true
+            ContentSecurityPolicy: !Sub >-
+              default-src 'self';
+              connect-src 'self' https://${CognitoDomain} https://${PapersFilesDomain};
+              img-src 'self' https://${PapersFilesDomain};
+              frame-src https://${PapersFilesDomain};
+              object-src 'none';
+              base-uri 'none';
+              form-action 'self';
+              frame-ancestors 'none'
+        CustomHeadersConfig:
+          Items:
+            # Browsers check for a new version each time, so an old page never
+            # asks for files that a deploy has removed.
+            - Header: Cache-Control
+              Value: no-cache
+              Override: true
+
+  Distribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: coo-web
+        DefaultRootObject: index.html
+        HttpVersion: http2and3
+        PriceClass: PriceClass_100
+        Origins:
+          - Id: web
+            DomainName: !GetAtt WebBucket.RegionalDomainName
+            OriginAccessControlId: !Ref OriginAccess
+            S3OriginConfig: {}
+          - Id: papers
+            DomainName: !Ref PapersApiDomain
+            CustomOriginConfig:
+              OriginProtocolPolicy: https-only
+              OriginSSLProtocols: [TLSv1.2]
+        CacheBehaviors:
+          - PathPattern: /api/papers/*
+            TargetOriginId: papers
+            ViewerProtocolPolicy: https-only
+            AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad        # CachingDisabled
+            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac # AllViewerExceptHostHeader
+            ResponseHeadersPolicyId: !Ref SecurityHeaders
+        DefaultCacheBehavior:
+          TargetOriginId: web
+          ViewerProtocolPolicy: redirect-to-https
+          Compress: true
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6          # CachingOptimized
+          ResponseHeadersPolicyId: !Ref SecurityHeaders
+
+Outputs:
+  AppUrl:
+    Description: APP_URL, a repository variable
+    Value: !Sub 'https://${Distribution.DomainName}'
+  FrontendBucket:
+    Description: FRONTEND_BUCKET in the web-prod environment
+    Value: !Ref WebBucket
+  DistributionId:
+    Description: CF_DISTRIBUTION_ID in the web-prod environment
+    Value: !Ref Distribution

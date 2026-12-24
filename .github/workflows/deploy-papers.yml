@@ -1,0 +1,44 @@
+name: Deploy papers
+
+on:
+  push:
+    branches: [main]
+    paths: ['papers/**']
+  workflow_dispatch: {}
+
+permissions:
+  id-token: write   # sign in to AWS with OIDC
+  contents: read
+
+concurrency: deploy-papers
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04-arm   # the Lambdas are arm64
+    environment: papers-prod
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Test
+        working-directory: papers
+        run: |
+          pip install -r tests/requirements.txt
+          pytest
+      # Not preinstalled on arm runners. Kept apart from the test packages.
+      - name: Install SAM
+        run: |
+          python -m venv "$RUNNER_TEMP/sam"
+          "$RUNNER_TEMP/sam/bin/pip" install aws-sam-cli==1.176.0
+          echo "$RUNNER_TEMP/sam/bin" >> "$GITHUB_PATH"
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: us-east-1
+      - name: Deploy
+        working-directory: papers/iac
+        run: |
+          sam build --use-container
+          sam deploy --no-confirm-changeset --no-fail-on-empty-changeset \
+            --parameter-overrides "AppUrl=${{ vars.APP_URL }}"

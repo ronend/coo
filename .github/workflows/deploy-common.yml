@@ -1,0 +1,29 @@
+name: Deploy common
+
+on:
+  push:
+    branches: [main]
+    paths: ['common/**']
+  workflow_dispatch: {}
+
+permissions:
+  id-token: write   # sign in to AWS with OIDC
+  contents: read
+
+concurrency: deploy-common
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: common-prod
+    steps:
+      - uses: actions/checkout@v7
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: us-east-1
+      - name: Deploy
+        working-directory: common
+        run: |
+          sam deploy --no-confirm-changeset --no-fail-on-empty-changeset \
+            --parameter-overrides "AppUrl=${{ vars.APP_URL }}"

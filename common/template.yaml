@@ -1,0 +1,103 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: coo-common - sign-in shared by all coo services
+
+Parameters:
+  AppUrl:
+    Type: String
+    Default: ''
+    AllowedPattern: '^(https://[^/]+)?$'
+    Description: >-
+      Address of the UI, without a trailing slash. Empty until coo-web has been
+      deployed once.
+
+Conditions:
+  HasAppUrl: !Not [!Equals [!Ref AppUrl, '']]
+
+Resources:
+  # Every service stores data under this pool's user IDs. Never replace it.
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      UserPoolName: coo-common-users
+      UserPoolTier: LITE
+      DeletionProtection: ACTIVE
+      UsernameAttributes: [email]
+      AutoVerifiedAttributes: [email]
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: true
+      MfaConfiguration: 'ON'
+      EnabledMfas: [SOFTWARE_TOKEN_MFA]
+      AccountRecoverySetting:
+        RecoveryMechanisms:
+          - Name: verified_email
+            Priority: 1
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 12
+          RequireLowercase: false
+          RequireUppercase: false
+          RequireNumbers: false
+          RequireSymbols: false
+
+  UserPoolDomain:
+    Type: AWS::Cognito::UserPoolDomain
+    Properties:
+      UserPoolId: !Ref UserPool
+      Domain: !Sub 'coo-common-${AWS::AccountId}'
+      ManagedLoginVersion: 1
+
+  WebClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: coo-common-web
+      UserPoolId: !Ref UserPool
+      GenerateSecret: false
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows: [code]
+      AllowedOAuthScopes: [openid]
+      SupportedIdentityProviders: [COGNITO]
+      ExplicitAuthFlows: [ALLOW_REFRESH_TOKEN_AUTH]
+      PreventUserExistenceErrors: ENABLED
+      AccessTokenValidity: 1
+      IdTokenValidity: 1
+      TokenValidityUnits:
+        AccessToken: hours
+        IdToken: hours
+      # Cognito needs a valid address here even before the real one is known.
+      CallbackURLs:
+        - !If [HasAppUrl, !Ref AppUrl, 'https://example.com']
+      LogoutURLs:
+        - !If [HasAppUrl, !Ref AppUrl, 'https://example.com']
+
+  UserPoolIdParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /coo/common/user-pool-id
+      Type: String
+      Value: !Ref UserPool
+
+  WebClientIdParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /coo/common/web-client-id
+      Type: String
+      Value: !Ref WebClient
+
+  CognitoDomainParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /coo/common/cognito-domain
+      Type: String
+      Value: !Sub '${UserPoolDomain}.auth.${AWS::Region}.amazoncognito.com'
+
+Outputs:
+  UserPoolId:
+    Value: !Ref UserPool
+  WebClientId:
+    Description: VITE_COGNITO_CLIENT_ID in the web-prod environment
+    Value: !Ref WebClient
+  CognitoDomain:
+    Description: VITE_COGNITO_DOMAIN in the web-prod environment
+    Value: !Sub '${UserPoolDomain}.auth.${AWS::Region}.amazoncognito.com'

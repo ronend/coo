@@ -1,0 +1,248 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: papers-app - stores documents and reads their details
+
+Parameters:
+  AppUrl:
+    Type: String
+    Default: ''
+    AllowedPattern: '^(https://[^/]+)?$'
+    Description: >-
+      Address of the UI, without a trailing slash. Empty until coo-web has been
+      deployed once. Browser uploads work only when it is set.
+  AlertEmail:
+    Type: String
+    Default: ''
+    Description: >-
+      Where to send the budget alert. Set it by hand on the first deploy; later
+      deploys keep the value. No budget is created while it is empty.
+  UserPoolId:
+    Type: AWS::SSM::Parameter::Value<String>
+    Default: /coo/common/user-pool-id
+  WebClientId:
+    Type: AWS::SSM::Parameter::Value<String>
+    Default: /coo/common/web-client-id
+
+Conditions:
+  HasAppUrl: !Not [!Equals [!Ref AppUrl, '']]
+  HasAlertEmail: !Not [!Equals [!Ref AlertEmail, '']]
+
+Globals:
+  Function:
+    Runtime: python3.13
+    Architectures: [arm64]
+    MemorySize: 512
+    Timeout: 15
+
+Resources:
+  # --- Data ---
+  FilesTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: userId, AttributeType: S }
+        - { AttributeName: fileId, AttributeType: S }
+      KeySchema:
+        - { AttributeName: userId, KeyType: HASH }
+        - { AttributeName: fileId, KeyType: RANGE }
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+
+  FilesBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      # A fixed name: a reference to the bucket from the Lambda roles would be
+      # circular, because the bucket's event refers to a Lambda.
+      BucketName: !Sub 'papers-files-${AWS::AccountId}'
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: remove-old-versions
+            Status: Enabled
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 30
+            ExpiredObjectDeleteMarker: true
+      CorsConfiguration: !If
+        - HasAppUrl
+        - CorsRules:
+            - AllowedOrigins: [!Ref AppUrl]
+              AllowedMethods: [GET, POST]
+              AllowedHeaders: ['*']
+              MaxAge: 3000
+        - !Ref AWS::NoValue
+
+  FilesBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref FilesBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: HttpsOnly
+            Effect: Deny
+            Principal: '*'
+            Action: s3:*
+            Resource:
+              - !Sub 'arn:aws:s3:::papers-files-${AWS::AccountId}'
+              - !Sub 'arn:aws:s3:::papers-files-${AWS::AccountId}/*'
+            Condition:
+              Bool:
+                aws:SecureTransport: false
+
+  # --- API ---
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      Name: papers-api
+      Auth:
+        DefaultAuthorizer: Cognito
+        Authorizers:
+          Cognito:
+            IdentitySource: $request.header.Authorization
+            JwtConfiguration:
+              issuer: !Sub 'https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPoolId}'
+              audience: [!Ref WebClientId]
+            # Only access tokens carry scopes, so ID tokens are refused.
+            AuthorizationScopes: [openid]
+      DefaultRouteSettings:
+        ThrottlingRateLimit: 10
+        ThrottlingBurstLimit: 20
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: papers-api
+      CodeUri: ../api/
+      Handler: app.handler
+      LoggingConfig:
+        LogGroup: !Ref ApiLogs
+      Environment:
+        Variables:
+          FILES_TABLE: !Ref FilesTable
+          FILES_BUCKET: !Sub 'papers-files-${AWS::AccountId}'
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+                - dynamodb:DeleteItem
+              Resource: !GetAtt FilesTable.Arn
+            - Effect: Allow
+              Action:
+                - s3:GetObject
+                - s3:PutObject
+                - s3:DeleteObject
+              Resource: !Sub 'arn:aws:s3:::papers-files-${AWS::AccountId}/files/*'
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/papers/{proxy+}
+            Method: ANY
+
+  ApiLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/papers-api
+      RetentionInDays: 14
+
+  # --- Extraction ---
+  # Step 1 only records that a file arrived. Reading it with AI comes in step 2,
+  # along with the limit of two at once: a new AWS account allows 10 concurrent
+  # Lambdas in total, and AWS refuses to reserve any until that is raised.
+  ExtractFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: papers-extract
+      CodeUri: ../extract/
+      Handler: handler.handler
+      LoggingConfig:
+        LogGroup: !Ref ExtractLogs
+      Environment:
+        Variables:
+          FILES_TABLE: !Ref FilesTable
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action: dynamodb:UpdateItem
+              Resource: !GetAtt FilesTable.Arn
+      Events:
+        FileArrived:
+          Type: S3
+          Properties:
+            Bucket: !Ref FilesBucket
+            Events: s3:ObjectCreated:*
+            Filter:
+              S3Key:
+                Rules:
+                  - Name: prefix
+                    Value: files/
+
+  ExtractLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/papers-extract
+      RetentionInDays: 14
+
+  # --- Read by the coo-web stack ---
+  ApiDomainParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /coo/papers/api-domain
+      Type: String
+      Value: !Sub '${HttpApi}.execute-api.${AWS::Region}.amazonaws.com'
+
+  FilesDomainParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /coo/papers/files-domain
+      Type: String
+      Value: !Sub 'papers-files-${AWS::AccountId}.s3.${AWS::Region}.amazonaws.com'
+
+  # --- Cost alert, for the whole AWS account ---
+  Budget:
+    Type: AWS::Budgets::Budget
+    Condition: HasAlertEmail
+    Properties:
+      Budget:
+        BudgetName: papers-monthly
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit: { Amount: 2, Unit: USD }
+      NotificationsWithSubscribers:
+        - Notification:
+            NotificationType: ACTUAL
+            ComparisonOperator: GREATER_THAN
+            Threshold: 100
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - SubscriptionType: EMAIL
+              Address: !Ref AlertEmail
+
+Outputs:
+  ApiUrl:
+    Value: !Sub 'https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com/api/papers'

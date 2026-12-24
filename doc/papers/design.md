@@ -192,7 +192,7 @@ Accounts are covered in the monorepo design, and browser sign-in and security he
 - Bedrock's Mantle endpoint may need different IAM actions from the older `bedrock:InvokeModel`. Check the current AWS documentation and grant only what this one model needs.
 - The files bucket's CORS rules allow only the UI's address, passed in as `AppUrl`. It isn't known until the UI's first deploy; see the setup order in the monorepo design.
 - Write the API's domain name and the files bucket's domain name to SSM Parameter Store as `/coo/papers/api-domain` and `/coo/papers/files-domain`. The UI stack reads them.
-- Capping concurrency can fail in accounts with a very low Lambda quota. If so, request an increase.
+- The limit of 2 extractions at once needs a higher Lambda quota: a new AWS account allows 10 concurrent Lambdas in total, and AWS refuses to reserve any of them. Request an increase before step 2.
 
 ## 7. Cost
 
@@ -250,7 +250,7 @@ papers/
 
 The UI, the shared base and the workflows sit outside this folder; see the monorepo design for the full layout.
 
-**Step 1: store and list.** Infrastructure, the CI/CD workflow (section 8), all routes except `extract`.
+**Step 1: store and list.** Infrastructure, the CI/CD workflow (section 8), all routes except `extract`. A small extract Lambda only records that a file arrived and marks it `failed`, so its record isn't removed as an abandoned upload; step 2 replaces it.
 - [ ] A push to `main` that changes `papers/` deploys this service and nothing else
 - [ ] A failing test stops the deploy
 - [ ] Without a valid token, or with one from another app client, every route returns 401; another user's file returns 404
