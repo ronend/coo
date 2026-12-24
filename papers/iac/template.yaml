@@ -120,8 +120,9 @@ Resources:
             JwtConfiguration:
               issuer: !Sub 'https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPoolId}'
               audience: [!Ref WebClientId]
-            # Only access tokens carry scopes, so ID tokens are refused.
-            AuthorizationScopes: [openid]
+            # Only access tokens carry scopes, so ID tokens are refused. The first
+            # comes from coo's sign-in form, the second from Cognito's own pages.
+            AuthorizationScopes: [aws.cognito.signin.user.admin, openid]
       DefaultRouteSettings:
         ThrottlingRateLimit: 10
         ThrottlingBurstLimit: 20

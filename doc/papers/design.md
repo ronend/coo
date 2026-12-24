@@ -185,7 +185,7 @@ Accounts are covered in the monorepo design, and browser sign-in and security he
 
 | Area | Rule |
 | --- | --- |
-| API | API Gateway's JWT authorizer checks issuer, client (the UI's app client) and expiry on every route, and requires the `openid` scope so only access tokens pass. `userId` comes only from the token |
+| API | API Gateway's JWT authorizer checks issuer, client (the UI's app client) and expiry on every route, and requires the `aws.cognito.signin.user.admin` or `openid` scope so only access tokens pass. `userId` comes only from the token |
 | Files | All public access blocked, HTTPS only, encrypted at rest. Upload links last 5 minutes and fix the key, type and maximum size. Download links last 5 minutes and set the file name and type from the record |
 | Permissions | One role per Lambda. The API can't call Bedrock. The extract role can read `files/`, update the table and call only Haiku 5.5 |
 | AI | Documents are processed inside AWS through Bedrock. The model has no tools, so a malicious document can at worst produce wrong metadata |

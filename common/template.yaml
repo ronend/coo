@@ -58,7 +58,8 @@ Resources:
       AllowedOAuthFlows: [code]
       AllowedOAuthScopes: [openid]
       SupportedIdentityProviders: [COGNITO]
-      ExplicitAuthFlows: [ALLOW_REFRESH_TOKEN_AUTH]
+      # coo's own sign-in form sends the password to Cognito over HTTPS.
+      ExplicitAuthFlows: [ALLOW_USER_PASSWORD_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
       # How long a trusted device stays signed in. Signing out revokes it.
       RefreshTokenValidity: 30
       EnableTokenRevocation: true
