@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import { go, withParams } from '../url';
 import {
-  correctDocument, deleteDocument, deleteFile, getDocument, getLink, isWaiting, labelFile,
+  correctDocument, deleteDocument, deleteFile, getDocument, getLink, isWaiting, labelFile, readAgain,
   type Changes, type DocumentDetails, type DocumentFile, type Field,
 } from './api';
 import { Editable } from './Editable';
-import { DOC_TYPES, STATUS, day, masked, words } from './format';
+import { DOC_TYPES, day, masked, statusText, words } from './format';
 import { Upload } from './Upload';
 
 const MAX_FILES = 10;
@@ -15,7 +15,7 @@ export function DocumentView({ id }: { id: string }) {
   const [document, setDocument] = useState<DocumentDetails>();
   const [error, setError] = useState('');
   const [adding, setAdding] = useState(false);
-  const [version, setVersion] = useState(0); // goes up when files were added
+  const [version, setVersion] = useState(0); // goes up when there is news to wait for
 
   useEffect(() => {
     let timer = 0;
@@ -46,6 +46,15 @@ export function DocumentView({ id }: { id: string }) {
       setError((e as Error).message);
     }
   }
+  /** Show a changed document, and wait for it if it is being read again. */
+  function update(next: DocumentDetails) {
+    setDocument(next);
+    if (isWaiting(next)) setVersion((v) => v + 1);
+  }
+  async function retry() {
+    setError('');
+    await readAgain(id).then(update, (e: Error) => setError(e.message));
+  }
   const save = async (changes: Changes) => setDocument(await correctDocument(id, changes));
 
   const backButton = <button className="small" onClick={back}>← Documents</button>;
@@ -60,12 +69,13 @@ export function DocumentView({ id }: { id: string }) {
     );
   }
 
-  const { files, status } = document;
-  const ready = status === 'ready';
+  const { files, status, extraction } = document;
+  // A document that was read before keeps its details if reading it again fails.
+  const hasDetails = status === 'ready' || (status === 'failed' && extraction !== null);
   const previews = (
     <div className="previews">
       {files.map((file, index) => (
-        <FileView key={file.fileId} document={document} file={file} index={index} onChange={setDocument} />
+        <FileView key={file.fileId} document={document} file={file} index={index} onChange={update} />
       ))}
     </div>
   );
@@ -86,7 +96,7 @@ export function DocumentView({ id }: { id: string }) {
       <Editable label="name" value={document.name} required maxLength={200} onSave={(name) => save({ name })}>
         {(edit) => <div className="line"><h2>{document.name}</h2>{edit}</div>}
       </Editable>
-      {ready && (
+      {hasDetails && (
         <>
           <Editable
             label="second name" value={document.secondaryName ?? ''} maxLength={200}
@@ -107,7 +117,16 @@ export function DocumentView({ id }: { id: string }) {
         Added {day(document.createdAt)}{files.length > 1 && ` · ${files.length} files`}
       </p>
 
-      {ready ? (
+      {status !== 'ready' && (
+        <div className="line">
+          <p role="status">{[statusText(document), document.error].filter(Boolean).join('. ')}</p>
+          {status === 'failed' && <button className="small" onClick={retry}>Try again</button>}
+        </div>
+      )}
+      {hasDetails && extraction && extraction.pages > extraction.pagesRead && (
+        <p className="muted">Only the first {extraction.pagesRead} of {extraction.pages} pages were read.</p>
+      )}
+      {hasDetails ? (
         <div className="columns">
           <section aria-label="Details">
             <Values fields={document.fields} onSave={(key, value) => save({ fields: { [key]: value } })} />
@@ -116,10 +135,7 @@ export function DocumentView({ id }: { id: string }) {
         </div>
       ) : (
         // Not read, or not yet: the document itself is what there is to see.
-        <>
-          <p role="status">{[STATUS[status], document.error].filter(Boolean).join('. ')}</p>
-          {previews}
-        </>
+        previews
       )}
       {adding && (
         <Upload

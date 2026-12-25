@@ -136,7 +136,10 @@ input::placeholder { color: var(--muted); }
 
 .files { margin: 0; padding: 0; list-style: none; }
 .files li { border-bottom: 1px solid var(--hairline); }
+.files li:not(.skeleton) { display: flex; align-items: center; gap: 8px; }
 .files a {
+  flex: 1;
+  min-width: 0;
   display: grid;
   grid-template-columns: 1fr auto;
   gap: 2px 16px;

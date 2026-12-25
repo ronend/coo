@@ -99,7 +99,7 @@ def find_file(document: dict, file_id: str) -> dict:
 
 
 def public(document: dict) -> dict:
-    hidden = ("userId", "expiresAt", "processingAt")
+    hidden = ("userId", "expiresAt", "processingAt", "readFiles", "readId", "retries", "corrected")
     files = [{k: v for k, v in f.items() if k not in ("addedAt", "position")} for f in document["files"]]
     return {k: v for k, v in document.items() if k not in hidden} | {"files": files}
 
@@ -154,8 +154,10 @@ def get_document(document_id: str, user: User):
 def correct_document(document_id: str, body: Changes, user: User):
     document = find(user, document_id)
     changes = body.model_dump(exclude_unset=True)
+    # A document that was read before keeps its details if reading it again fails.
+    has_details = document["status"] == "ready" or (document["status"] == "failed" and document["extraction"])
     # The name is the user's own, so it can change at any time.
-    if document["status"] != "ready" and changes.keys() - {"name"}:
+    if not has_details and changes.keys() - {"name"}:
         raise ApiError(409, "wrong_status", "Details can be corrected once the document has been read.")
     if "fields" in changes:
         changes["fields"] = corrected(document["fields"], changes["fields"])
@@ -182,6 +184,16 @@ def corrected(fields: list[dict], values: dict[str, str]) -> list[dict]:
 def delete_document(document_id: str, user: User):
     store.delete_document(find(user, document_id))
     return Response(status_code=204)
+
+
+@router.post("/documents/{document_id}/extract", status_code=202)
+def read_again(document_id: str, user: User):
+    document = find(user, document_id)
+    if document["status"] != "failed":
+        raise ApiError(409, "wrong_status", "Only a document that couldn't be read can be tried again.")
+    if document.get("retries", 0) >= store.MAX_RETRIES:
+        raise ApiError(409, "too_many_tries", "This document couldn't be read. Try a clearer or smaller file.")
+    return public(store.read_again(document))
 
 
 @router.post("/documents/{document_id}/files", status_code=201)

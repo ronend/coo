@@ -1,7 +1,7 @@
 import { useEffect, useState, type MouseEvent } from 'react';
 import { go, useParams, withParams } from '../url';
-import { isWaiting, listDocuments, type DocumentList as Result, type PaperDocument } from './api';
-import { STATUS, day, words } from './format';
+import { isWaiting, listDocuments, readAgain, type DocumentList as Result, type PaperDocument } from './api';
+import { day, statusText, words } from './format';
 
 const OPERATORS = { contains: 'contains', eq: 'is', lt: 'is before / under', gt: 'is after / over' };
 
@@ -42,6 +42,12 @@ export function DocumentList({ version, onUpload }: { version: number; onUpload:
     };
   }, [query, version, attempt]);
 
+  const [retryError, setRetryError] = useState('');
+  function retry(id: string) {
+    setRetryError('');
+    readAgain(id).then(() => setAttempt((a) => a + 1), (e: Error) => setRetryError(e.message));
+  }
+
   const set = (changes: Record<string, string>) => go(withParams(changes), true);
   const get = (name: string) => params.get(name) ?? '';
   // Keep a chosen option in its menu even if no document has it any more.
@@ -81,6 +87,7 @@ export function DocumentList({ version, onUpload }: { version: number; onUpload:
         )}
       </search>
 
+      {retryError && <p role="alert" className="bad">{retryError}</p>}
       {error ? (
         <div role="alert" className="notice">
           <p>{error}</p>
@@ -89,7 +96,7 @@ export function DocumentList({ version, onUpload }: { version: number; onUpload:
       ) : !result ? (
         <Skeleton />
       ) : result.documents.length > 0 ? (
-        <ul className="files">{result.documents.map((d) => <Row key={d.documentId} document={d} />)}</ul>
+        <ul className="files">{result.documents.map((d) => <Row key={d.documentId} document={d} onRetry={retry} />)}</ul>
       ) : query ? (
         <div className="notice">
           <p>No documents match.</p>
@@ -105,14 +112,14 @@ export function DocumentList({ version, onUpload }: { version: number; onUpload:
   );
 }
 
-function Row({ document }: { document: PaperDocument }) {
+function Row({ document, onRetry }: { document: PaperDocument; onRetry: (id: string) => void }) {
   const url = withParams({ document: document.documentId });
   function open(event: MouseEvent) {
     if (event.metaKey || event.ctrlKey || event.shiftKey) return; // open in a new tab
     event.preventDefault();
     go(url);
   }
-  const status = STATUS[document.status];
+  const status = statusText(document);
   return (
     <li>
       <a href={url} onClick={open}>
@@ -125,6 +132,11 @@ function Row({ document }: { document: PaperDocument }) {
         </span>
         <span className="muted side">{day(document.createdAt)}</span>
       </a>
+      {document.status === 'failed' && (
+        <button className="small" aria-label={`Try again to read ${document.name}`} onClick={() => onRetry(document.documentId)}>
+          Try again
+        </button>
+      )}
     </li>
   );
 }

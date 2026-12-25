@@ -1,0 +1,3 @@
+anthropic[bedrock]==2.25.0
+Pillow==13.0.0
+pypdfium2==5.16.0

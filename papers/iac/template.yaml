@@ -139,6 +139,7 @@ Resources:
         Variables:
           FILES_TABLE: !Ref FilesTable
           FILES_BUCKET: !Sub 'papers-files-${AWS::AccountId}'
+          EXTRACT_FUNCTION: !Ref ExtractFunction
       Policies:
         - Version: '2012-10-17'
           Statement:
@@ -156,6 +157,9 @@ Resources:
                 - s3:PutObject
                 - s3:DeleteObject
               Resource: !Sub 'arn:aws:s3:::papers-files-${AWS::AccountId}/files/*'
+            - Effect: Allow
+              Action: lambda:InvokeFunction
+              Resource: !GetAtt ExtractFunction.Arn
       Events:
         Api:
           Type: HttpApi
@@ -171,26 +175,41 @@ Resources:
       RetentionInDays: 14
 
   # --- Extraction ---
-  # Step 1 only records that a file arrived. Reading it with AI comes in step 2,
-  # along with the limit of two at once: a new AWS account allows 10 concurrent
-  # Lambdas in total, and AWS refuses to reserve any until that is raised.
+  # Still to add: ReservedConcurrentExecutions: 2. A new AWS account allows 10
+  # concurrent Lambdas in total, and AWS refuses to reserve any until that is raised.
   ExtractFunction:
     Type: AWS::Serverless::Function
     Properties:
       FunctionName: papers-extract
       CodeUri: ../extract/
       Handler: handler.handler
+      MemorySize: 1024
+      Timeout: 180
       LoggingConfig:
         LogGroup: !Ref ExtractLogs
       Environment:
         Variables:
           FILES_TABLE: !Ref FilesTable
+          FILES_BUCKET: !Sub 'papers-files-${AWS::AccountId}'
       Policies:
         - Version: '2012-10-17'
           Statement:
             - Effect: Allow
-              Action: dynamodb:UpdateItem
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
               Resource: !GetAtt FilesTable.Arn
+            - Effect: Allow
+              Action: s3:GetObject
+              Resource: !Sub 'arn:aws:s3:::papers-files-${AWS::AccountId}/files/*'
+            - Effect: Allow
+              # The model through its US profile, which runs in any of these regions.
+              Action: bedrock:InvokeModel
+              Resource:
+                - !Sub 'arn:aws:bedrock:us-east-1:${AWS::AccountId}:inference-profile/us.anthropic.claude-haiku-4-5-20251001-v1:0'
+                - arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0
+                - arn:aws:bedrock:us-east-2::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0
+                - arn:aws:bedrock:us-west-2::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0
       Events:
         FileArrived:
           Type: S3

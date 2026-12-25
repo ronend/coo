@@ -1,61 +1,172 @@
-"""Runs when a file arrives in S3.
+"""Reads a document with AI.
 
-Step 1 only records the arrival, so the document isn't removed as an abandoned
-upload. Once all its files are here it is marked `failed`, until AI reading is
-added in step 2; "try again" will then read it.
+Runs when a file arrives in S3, and when the API asks for a document to be read
+again. A document is read when all its files are here and they aren't the ones
+that were read last, so a repeated event does nothing.
 """
 
 import json
 import os
+import secrets
+import time
+from datetime import datetime, timedelta, timezone
 from urllib.parse import unquote_plus
 
+import anthropic
 import boto3
 from botocore.exceptions import ClientError
 
-table = boto3.resource(
-    "dynamodb", region_name=os.environ.get("AWS_REGION", "us-east-1")
-).Table(os.environ["FILES_TABLE"])
+import prompt
+from prepare import Unreadable, prepare
+from schema import clean_fields, keep_edited
+
+REGION = os.environ.get("AWS_REGION", "us-east-1")
+BUCKET = os.environ["FILES_BUCKET"]
+ABANDONED_AFTER = timedelta(hours=1)  # the same as in the API
+
+table = boto3.resource("dynamodb", region_name=REGION).Table(os.environ["FILES_TABLE"])
+s3 = boto3.client("s3", region_name=REGION)
 
 
 def handler(event, _context):
+    if "documentId" in event:
+        read(event["userId"], event["documentId"])
+        return
     for record in event["Records"]:
         stored = record["s3"]["object"]
         _, user_id, document_id, file_id = unquote_plus(stored["key"]).split("/")
-        complete = arrived(user_id, document_id, file_id, stored["size"])
-        print(json.dumps({"documentId": document_id, "fileId": file_id, "complete": complete}))
+        if arrived(user_id, document_id, file_id, stored["size"]):
+            read(user_id, document_id)
 
 
 def arrived(user_id: str, document_id: str, file_id: str, size: int) -> bool:
-    """Record one file. True for the call that completes a new document, and only that one."""
-    document = _update(
+    """Record that a file is here. False if it was removed in the meantime."""
+    return _update(
         user_id, document_id,
         UpdateExpression="SET #files.#id.arrived = :yes, #files.#id.#size = :size REMOVE expiresAt",
         ConditionExpression="attribute_exists(#files.#id)",
         ExpressionAttributeNames={"#files": "files", "#id": file_id, "#size": "size"},
         ExpressionAttributeValues={":yes": True, ":size": size},
     )
-    if not document or not all(f["arrived"] for f in document["files"].values()):
-        return False
-    return _update(
-        user_id, document_id,
-        UpdateExpression="SET #status = :failed, #error = :error",
-        ConditionExpression="#status = :uploading",
-        ExpressionAttributeNames={"#status": "status", "#error": "error"},
-        ExpressionAttributeValues={
-            ":failed": "failed",
-            ":error": "Reading documents isn't available yet.",
-            ":uploading": "uploading",
-        },
-    ) is not None
 
 
-def _update(user_id: str, document_id: str, **update) -> dict | None:
-    """The updated record, or None if the condition wasn't met."""
+def read(user_id: str, document_id: str) -> None:
+    document = claim(user_id, document_id)
+    if not document:
+        return
+    started = time.monotonic()
+    log = {"documentId": document_id}
     try:
-        return table.update_item(
-            Key={"userId": user_id, "fileId": document_id}, ReturnValues="ALL_NEW", **update
-        )["Attributes"]
+        result = extract(document, log)
+    except (Unreadable, prompt.NotRead) as error:
+        result = {"status": "failed", "error": str(error)}
+    except (anthropic.NotFoundError, anthropic.PermissionDeniedError) as error:
+        log["reason"] = type(error).__name__
+        result = {"status": "failed", "error": "AI reading isn't set up yet."}
+    except anthropic.BadRequestError as error:
+        log["reason"] = type(error).__name__
+        result = {"status": "failed", "error": "The AI couldn't read this document."}
+    except anthropic.APIError as error:
+        log["reason"] = type(error).__name__
+        result = {"status": "failed", "error": "The AI is busy. Try again in a few minutes."}
+    except Exception as error:
+        # The message can contain a user's data, so log only the type.
+        log["reason"] = type(error).__name__
+        result = {"status": "failed", "error": "Something went wrong while reading. Try again."}
+    saved = save(document, result)
+    ms = round((time.monotonic() - started) * 1000)
+    print(json.dumps(log | {"status": result["status"], "saved": saved, "ms": ms}))
+
+
+def claim(user_id: str, document_id: str) -> dict | None:
+    """The document, if it is this call's to read."""
+    for _ in range(5):
+        document = table.get_item(
+            Key={"userId": user_id, "fileId": document_id}, ConsistentRead=True
+        ).get("Item")
+        files = _files(document) if document else []
+        ids = sorted(f["fileId"] for f in files)
+        if not files or not all(f["arrived"] for f in files) or document.get("readFiles") == ids:
+            return None
+        read_id = secrets.token_urlsafe(8)
+        if _update(
+            user_id, document_id,
+            UpdateExpression="SET #status = :processing, #error = :none, processingAt = :now, "
+                             "readFiles = :ids, readId = :read",
+            # If a file came or went since, look again.
+            ConditionExpression="#files = :files AND (attribute_not_exists(readFiles) OR readFiles <> :ids)",
+            ExpressionAttributeNames={"#status": "status", "#error": "error", "#files": "files"},
+            ExpressionAttributeValues={
+                ":processing": "processing", ":none": None, ":now": _iso(datetime.now(timezone.utc)),
+                ":ids": ids, ":read": read_id, ":files": document["files"],
+            },
+        ):
+            return document | {"readId": read_id}
+    return None
+
+
+def extract(document: dict, log: dict) -> dict:
+    """Read the document. Returns the attributes to save."""
+    files = _files(document)
+    prepared = prepare((f["label"], f["contentType"], _bytes(document, f["fileId"])) for f in files)
+    answer, usage = prompt.ask(prepared.content)
+    log |= {"inputTokens": usage.input_tokens, "outputTokens": usage.output_tokens}
+    found = json.loads(answer)
+    result = {
+        "status": "ready",
+        "error": None,
+        "secondaryName": found["secondary_name"].strip()[:200],
+        "docType": found["doc_type"],
+        "summary": found["summary"].strip()[:500],
+        "fields": keep_edited(clean_fields(found["fields"], prepared.texts), document["fields"]),
+        "extraction": {
+            "model": prompt.MODEL,
+            "at": _iso(datetime.now(timezone.utc)),
+            "pages": prepared.pages,
+            "pagesRead": len(prepared.texts),
+            "inputTokens": usage.input_tokens,
+            "outputTokens": usage.output_tokens,
+        },
+    }
+    # Keep a second name or type that the user corrected.
+    return {k: v for k, v in result.items() if k not in document.get("corrected", [])}
+
+
+def save(document: dict, result: dict) -> bool:
+    """Save the result, unless the document was deleted or is being read again."""
+    return _update(
+        document["userId"], document["fileId"],
+        UpdateExpression="SET " + ", ".join(f"#{k} = :{k}" for k in result),
+        ConditionExpression="readId = :read",
+        ExpressionAttributeNames={f"#{k}": k for k in result},
+        ExpressionAttributeValues={f":{k}": v for k, v in result.items()} | {":read": document["readId"]},
+    )
+
+
+def _files(document: dict) -> list[dict]:
+    """The document's files in order, without uploads that were abandoned."""
+    recent = _iso(datetime.now(timezone.utc) - ABANDONED_AFTER)
+    files = [{"fileId": file_id, **file} for file_id, file in document["files"].items()]
+    return sorted((f for f in files if f["arrived"] or f["addedAt"] > recent), key=lambda f: f["position"])
+
+
+def _bytes(document: dict, file_id: str) -> bytes:
+    key = f"files/{document['userId']}/{document['fileId']}"
+    # Documents from before several files were possible have one file, at the document's own key.
+    key = key if file_id == "original" else f"{key}/{file_id}"
+    return s3.get_object(Bucket=BUCKET, Key=key)["Body"].read()
+
+
+def _iso(moment: datetime) -> str:
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _update(user_id: str, document_id: str, **update) -> bool:
+    """False if the condition wasn't met."""
+    try:
+        table.update_item(Key={"userId": user_id, "fileId": document_id}, **update)
+        return True
     except ClientError as error:
         if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
-            return None
+            return False
         raise

@@ -17,7 +17,7 @@ Design brief for Claude Code. `papers` is a small service that stores files secu
 
 **Size.** Up to 5 users with about 100 files each. PDF, PNG and JPEG; 20 MB per file.
 
-**Cost target.** Almost zero: under $1 a month to run, plus a fraction of a cent once per file for AI. Don't add anything with a fixed monthly fee.
+**Cost target.** Almost zero: under $1 a month to run, plus a few cents at most, once per document, for AI. Don't add anything with a fixed monthly fee.
 
 **Additions to the original request**, each small and easy to drop: JPEG (phone photos), delete, and "try again" when extraction fails.
 
@@ -50,7 +50,7 @@ coo UI ── /api/papers/* ── API Gateway (checks sign-in) → API Lambda �
 
 1. The UI calls `POST /api/papers/documents`. The API writes a record with status `uploading` and returns a presigned S3 POST for each file.
 2. The browser uploads straight to S3.
-3. Each S3 event starts the extract Lambda, which marks that file as arrived. When all of a document's files are here, it moves the status from `uploading` to `processing` with a conditional write, so a repeated event does nothing.
+3. Each S3 event starts the extract Lambda, which marks that file as arrived. When all of a document's files are here and they aren't the ones read last (`readFiles`), it sets the status to `processing` with a conditional write, so a repeated event does nothing. The API starts the same Lambda for "try again" and after a file is removed.
 4. It checks the files, calls the model once for the whole document, saves the result and sets the status to `ready`, or to `failed` with a reason.
 5. The UI polls the API until the status is `ready` or `failed`.
 
@@ -78,13 +78,15 @@ One table: partition key `userId` (the Cognito `sub`), sort key `fileId` (random
     { "key": "document_number", "label": "License number", "value": "…", "type": "text", "sensitive": true,  "page": 1, "check": false, "edited": false },
     { "key": "expiry_date",     "label": "Date of expiry", "value": "2030-12-01", "type": "date", "sensitive": false, "page": 1, "check": false, "edited": true }
   ],
-  "extraction": { "model": "…", "at": "…", "pagesRead": 2, "inputTokens": 0, "outputTokens": 0 }
+  "extraction": { "model": "…", "at": "…", "pages": 2, "pagesRead": 2, "inputTokens": 0, "outputTokens": 0 }
 }
 ```
 
 A document has 1 to 10 files. They are a map, so two files arriving at once can't overwrite each other.
 
 Each `key` is unique within a document; the extract Lambda adds `_2`, `_3` to repeats. `check` marks a value worth a second look (section 5). `edited` marks one the user corrected.
+
+Four more attributes are for the service only, and the API leaves them out: `readFiles` (the files read last), `readId` (the current reading, so a late result is dropped), `retries`, and `corrected` (`secondaryName` or `docType`, once the user changed it).
 
 S3 key: `files/<userId>/<documentId>/<fileId>`. Documents stored before several files were possible have no `files`, and their one file is at `files/<userId>/<documentId>`; the API shows it as a file with the id `original`.
 
@@ -97,9 +99,9 @@ JSON under `/api/papers`; the routes below leave that prefix out. The API receiv
 | `POST /documents` | Start a document. Body `{name, files: [{fileName, contentType, size, label}]}`; returns `{document, uploads: [{fileId, url, fields}]}`. An empty `name` comes from the first file's name |
 | `GET /documents` | List and filter |
 | `GET /documents/{id}` | All metadata, including extracted fields |
-| `PATCH /documents/{id}` | Rename a document at any time, or correct its other details once it is `ready`. Body has any of `name`, `secondaryName`, `docType`, and `fields: {"<key>": "<new value>"}`. An empty value removes the field |
+| `PATCH /documents/{id}` | Rename a document at any time, or correct its other details once it has been read. Body has any of `name`, `secondaryName`, `docType`, and `fields: {"<key>": "<new value>"}`. An empty value removes the field |
 | `DELETE /documents/{id}` | Delete the document and all its files |
-| `POST /documents/{id}/extract` | Try extraction again; only when `failed` |
+| `POST /documents/{id}/extract` | Try extraction again; only when `failed`, at most 3 times |
 | `POST /documents/{id}/files` | Add files. Body `{files: […]}`; returns the same as `POST /documents` |
 | `PATCH /documents/{id}/files/{fileId}` | Change a file's `label` |
 | `DELETE /documents/{id}/files/{fileId}` | Remove one file; a document keeps at least one |
@@ -107,7 +109,7 @@ JSON under `/api/papers`; the routes below leave that prefix out. The API receiv
 
 **File names.** Downloads are named after the document, not the uploaded file: `Driver license.jpg`, or `Driver license - front.jpg` when the file has a label. Without labels, several files are numbered. Renaming the document or a label changes the names of later downloads. The S3 keys are ids only.
 
-**Corrections.** `PATCH` changes only existing fields; it can't add new ones. A changed field gets `edited: true` and `check: false`. Dates must be real dates and `docType` must be on the list, or the API returns 400. The AI's original value isn't kept. Filters use the corrected values. Extraction runs again on a `ready` document only when its files change, and keeps every field marked `edited`.
+**Corrections.** `PATCH` changes only existing fields; it can't add new ones. A changed field gets `edited: true` and `check: false`. Dates must be real dates and `docType` must be on the list, or the API returns 400. The AI's original value isn't kept. Filters use the corrected values. Extraction runs again on a `ready` document only when its files change, and keeps every field marked `edited`, and a second name or type the user changed. If that reading fails, the earlier details stay. A field the user removed can come back.
 
 **Filtering**
 
@@ -129,11 +131,10 @@ The Lambda reads all of the user's records and filters them in code. At 100 file
 
 ## 5. Extraction
 
-**Model.** Claude Haiku 5.5 on Amazon Bedrock, and no other. Use the SDK's `AnthropicBedrockMantle` client with model ID `anthropic.claude-haiku-5-5`. Never fall back to a larger model.
+**Model.** Claude Haiku 4.5 on Amazon Bedrock, and no other. Use the SDK's `AnthropicBedrock` client with model ID `us.anthropic.claude-haiku-4-5-20251001-v1:0`. AWS refuses this model to our account on the newer Mantle endpoint, and Haiku 5.5, which costs a tenth as much, on both. Never fall back to a larger model.
 
-- Leave thinking at its default and set effort to `low`. Raise it to `medium` only if the step 2 test shows fewer wrong values.
-- Set `max_tokens` to 8,000. Thinking counts toward it.
-- Don't send `temperature`, `top_p` or `top_k`; the model rejects them.
+- Leave thinking off, which is its default. Don't send `effort`; the model rejects it.
+- Set `max_tokens` to 8,000.
 - Read response blocks by type, since the first may be a thinking block.
 
 **Prepare the input.** Send all of a document's files in one call, in order, each introduced by its label. The front and back of a card then give one set of values.
@@ -145,8 +146,8 @@ The Lambda reads all of the user's records and filters them in code. At 100 file
 | PNG, JPEG | The image |
 
 - Check the file's first bytes against its declared type before anything else. If they don't match, set `failed`.
-- Read only the first 10 pages of the document, counted across its files; an image is one page. `page` in a field counts the same way. Record `pagesRead`, and let the UI say so when a document is longer.
-- Render pages at about 200 dpi, at most 2,500 px on the long side. Keep each image under Bedrock's 5 MB limit after base64 encoding.
+- Read only the first 10 pages of the document, counted across its files; an image is one page. `page` in a field counts the same way. Record `pages` and `pagesRead`, and let the UI say so when a document is longer.
+- Render pages at about 200 dpi, at most 1,568 px on the long side; Haiku 4.5 shrinks anything larger. Keep each image under Bedrock's 5 MB limit after base64 encoding, and the whole request under 20 MB.
 - Set Pillow's pixel limit, so a small file can't expand to fill memory.
 
 **Ask for structured output** (`output_config.format`, JSON schema):
@@ -174,10 +175,10 @@ fields[]         key, label, value, type (text | date | number), sensitive, page
 
 - Check the stop reason before reading the output. A refusal, cut-off output or schema failure sets `failed` with a plain message. On Bedrock, a schema failure arrives as a 400 error.
 - Validate again in code: drop dates that aren't real, limit value length to 500 characters, and force `sensitive` on for `document_number` and `account_number`.
-- For a PDF with a text layer, look for each value in that text, ignoring spaces and case. Set `check: true` on any that isn't there. Skip dates, which are rewritten. This catches misreads without a second model call.
+- For a PDF with a text layer, look for each whole value in that text, ignoring spaces and case. Set `check: true` on any that isn't there. Skip dates, which are rewritten. This catches misreads without a second model call.
 - Rely on the SDK's built-in retries. Don't write a retry loop.
 
-**Cost per document.** About $0.002 for a typical 2-page document, and under $0.01 at the 10-page limit. Each is read once, and again only when its files change. See section 7.
+**Cost per document.** About $0.02 for a typical 2-page document, and about $0.07 at the 10-page limit. Each is read once, and again only when its files change. See section 7.
 
 ## 6. Security
 
@@ -187,8 +188,8 @@ Accounts are covered in the monorepo design, and browser sign-in and security he
 | --- | --- |
 | API | API Gateway's JWT authorizer checks issuer, client (the UI's app client) and expiry on every route, and requires the `aws.cognito.signin.user.admin` or `openid` scope so only access tokens pass. `userId` comes only from the token |
 | Files | All public access blocked, HTTPS only, encrypted at rest. Upload links last 5 minutes and fix the key, type and maximum size. Download links last 5 minutes and set the file name and type from the record |
-| Permissions | One role per Lambda. The API can't call Bedrock. The extract role can read `files/`, update the table and call only Haiku 5.5 |
-| AI | Documents are processed inside AWS through Bedrock. The model has no tools, so a malicious document can at worst produce wrong metadata |
+| Permissions | One role per Lambda. The API can't call Bedrock; it can only start the extract Lambda. The extract role can read `files/`, update the table and call only Haiku 4.5 |
+| AI | Documents are processed inside AWS through Bedrock, in one of three US regions. The model has no tools, so a malicious document can at worst produce wrong metadata |
 | Logs | Log ids, status, duration and token counts. Never log names, field values, query strings, links or model output |
 | Recovery | S3 versioning with old versions kept for 30 days; DynamoDB point-in-time recovery. Both are kept if the stack is deleted |
 | Abuse and cost | API throttling at 10 requests a second; at most 2 extractions at once; an AWS budget alert at $2 a month |
@@ -198,10 +199,11 @@ Accounts are covered in the monorepo design, and browser sign-in and security he
 **Infrastructure notes**
 
 - The S3 event and the extract Lambda's permissions refer to each other. Give the files bucket a fixed name built with `!Sub`, or CloudFormation reports a circular dependency.
-- Bedrock's Mantle endpoint may need different IAM actions from the older `bedrock:InvokeModel`. Check the current AWS documentation and grant only what this one model needs.
+- The `us.` model ID is a profile that runs the model in `us-east-1`, `us-east-2` or `us-west-2`. The extract role needs `bedrock:InvokeModel` on the profile and on the model in all three.
+- A new AWS account must fill in Anthropic's use-case form in the Bedrock console before it can call the model.
 - The files bucket's CORS rules allow only the UI's address, passed in as `AppUrl`. It isn't known until the UI's first deploy; see the setup order in the monorepo design.
 - Write the API's domain name and the files bucket's domain name to SSM Parameter Store as `/coo/papers/api-domain` and `/coo/papers/files-domain`. The UI stack reads them.
-- The limit of 2 extractions at once needs a higher Lambda quota: a new AWS account allows 10 concurrent Lambdas in total, and AWS refuses to reserve any of them. Request an increase before step 2.
+- The limit of 2 extractions at once needs a higher Lambda quota: a new AWS account allows 10 concurrent Lambdas in total, and AWS refuses to reserve any of them. Request an increase, then add the limit to the template.
 
 ## 7. Cost
 
@@ -209,12 +211,12 @@ For 5 users with 100 files each (500 files):
 
 | Item | Cost |
 | --- | --- |
-| AI reading, typical 2-page files | about $1, **once** for all 500 |
-| AI reading, if every file had 10 pages | about $3.50, once |
+| AI reading, typical 2-page files | about $10, **once** for all 500 |
+| AI reading, if every file had 10 pages | about $35, once |
 | S3, at about 3 MB per file | about $0.04 a month; $0.25 if every file were 20 MB |
 | DynamoDB, Lambda, API Gateway | a few cents a month at most |
 
-AI figures use Anthropic's list price for Haiku 5.5: $0.10 per million input tokens and $0.50 per million output. Bedrock sets its own price, so confirm it before the first deploy. The saved token counts show the real cost.
+AI figures use Anthropic's list price for Haiku 4.5: $1 per million input tokens and $5 per million output. Bedrock sets its own price, so confirm it before the first deploy. The saved token counts show the real cost.
 
 **Keep it near zero**
 
@@ -273,8 +275,8 @@ The UI, the shared base and the workflows sit outside this folder; see the monor
 - [ ] The same S3 event sent twice causes one model call
 - [ ] A front and back uploaded together give one document, one model call and one set of values
 - [ ] Adding a file to a document reads it again and keeps corrected values
-- [ ] Run 10 to 20 real documents and count wrong and missing values separately, at `low` and `medium` effort. Keep `low` unless `medium` is clearly better
-- [ ] The average cost per file, from the saved token counts, is under half a cent
+- [ ] Run 10 to 20 real documents and count wrong and missing values separately
+- [ ] The average cost per file, from the saved token counts, is under 3 cents
 
 Test with pytest and moto, with the model call faked; real calls only in the step 2 test. Use invented documents in the repo, never real ones.
 
@@ -285,6 +287,6 @@ Test with pytest and moto, with the model call faked; real calls only in the ste
 | Do users share one library? | No. Each sees only their own files |
 | Can AI reading be skipped for a file? | No. Every file is read |
 | Can wrong values be corrected? | Yes, through the API |
-| Which model? | Haiku 5.5 only |
+| Which model? | Haiku 4.5 only |
 | Does papers have its own UI? | No. It is an API; one shared UI serves all services |
 | Will scripts call the API, not just the UI? | Not yet. It works with a user's token; a machine login can be added to Cognito later |

@@ -1,10 +1,13 @@
 import json
 import os
+from contextlib import nullcontext
+from types import SimpleNamespace
 
 os.environ.update(
     AWS_ACCESS_KEY_ID="test", AWS_SECRET_ACCESS_KEY="test", AWS_SESSION_TOKEN="test",
     AWS_REGION="us-east-1", AWS_DEFAULT_REGION="us-east-1",
     FILES_TABLE="papers-test", FILES_BUCKET="papers-files-test",
+    EXTRACT_FUNCTION="papers-extract",
 )
 os.environ.pop("AWS_PROFILE", None)
 
@@ -30,6 +33,48 @@ def aws():
         )
         boto3.client("s3").create_bucket(Bucket="papers-files-test")
         yield
+
+
+class Model:
+    """Stands in for Claude. Set `answer`, or `error` or `stop_reason`, and look at `requests`."""
+
+    def __init__(self):
+        self.requests, self.error, self.stop_reason = [], None, "end_turn"
+        self.answer = {
+            "secondary_name": "Ohio driver license, Alex Doe", "doc_type": "driver_license",
+            "summary": "A driver license.", "fields": [],
+        }
+
+    def create(self, **request):
+        self.requests.append(request)
+        if self.error:
+            raise self.error
+        return SimpleNamespace(
+            stop_reason=self.stop_reason,
+            content=[
+                SimpleNamespace(type="thinking", thinking=""),
+                SimpleNamespace(type="text", text=json.dumps(self.answer)),
+            ],
+            usage=SimpleNamespace(input_tokens=1200, output_tokens=300),
+        )
+
+
+@pytest.fixture(autouse=True)
+def model(monkeypatch):
+    fake = Model()
+    monkeypatch.setattr("prompt.AnthropicBedrock", lambda **_: nullcontext(SimpleNamespace(messages=fake)))
+    return fake
+
+
+@pytest.fixture(autouse=True)
+def invoked(monkeypatch):
+    """The events the API sent to the extract Lambda. Run them with `handler.handler`."""
+    import store
+
+    events = []
+    monkeypatch.setattr(
+        store, "aws_lambda", SimpleNamespace(invoke=lambda **call: events.append(json.loads(call["Payload"]))))
+    return events
 
 
 @pytest.fixture
@@ -63,7 +108,7 @@ def call():
 
 @pytest.fixture
 def add():
-    """Store a document that has already been read, as step 2 will."""
+    """Store a document that has already been read."""
     import store
 
     def save(user="alex", name="Alex passport", fields=(), **values):
@@ -73,7 +118,7 @@ def add():
         item.pop("expiresAt")
         for file in item["files"].values():
             file["arrived"] = True
-        item |= {"status": "ready", "fields": list(fields), **values}
+        item |= {"status": "ready", "fields": list(fields), "readFiles": sorted(item["files"]), **values}
         store.table.put_item(Item=item)
         return document_id
 

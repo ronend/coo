@@ -30,6 +30,8 @@ export interface PaperDocument {
   error: string | null;
   docType: string | null;
   summary: string | null;
+  /** How much was read; null if the document never was. */
+  extraction: { pages: number; pagesRead: number } | null;
   files: DocumentFile[];
 }
 
@@ -74,6 +76,7 @@ export const listDocuments = (query: URLSearchParams) => request<DocumentList>(`
 export const getDocument = (id: string) => request<DocumentDetails>(`${DOCUMENTS}/${id}`);
 export const correctDocument = (id: string, changes: Changes) =>
   request<DocumentDetails>(`${DOCUMENTS}/${id}`, json('PATCH', changes));
+export const readAgain = (id: string) => request<DocumentDetails>(`${DOCUMENTS}/${id}/extract`, { method: 'POST' });
 export const deleteDocument = (id: string) => request<void>(`${DOCUMENTS}/${id}`, { method: 'DELETE' });
 
 export const labelFile = (id: string, fileId: string, label: string) =>

@@ -1,4 +1,4 @@
-import type { Status } from './api';
+import type { PaperDocument, Status } from './api';
 
 export const DOC_TYPES = [
   'passport', 'driver_license', 'id_card', 'birth_certificate', 'visa', 'insurance',
@@ -6,12 +6,17 @@ export const DOC_TYPES = [
   'tax', 'certificate', 'letter', 'other',
 ];
 
-export const STATUS: Record<Status, string> = {
+const STATUS: Record<Status, string> = {
   uploading: 'Uploading…',
   processing: 'Reading…',
   ready: '',
   failed: 'No details',
 };
+
+/** What to say about a document's reading; nothing when all is well. */
+export const statusText = (d: PaperDocument) =>
+  // Its files changed and reading them again failed, so it still has the earlier details.
+  d.status === 'failed' && d.extraction ? 'Details may be out of date' : STATUS[d.status];
 
 /** "driver_license" as "Driver license". */
 export function words(key: string): string {

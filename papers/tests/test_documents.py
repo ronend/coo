@@ -113,24 +113,6 @@ def test_front_and_back_make_one_document(call):
     assert len(call("GET", "/documents", query="q=back")[1]["documents"]) == 1
 
 
-def test_only_one_event_completes_a_document(call):
-    document_id, (front, back) = create(call, FRONT, BACK)
-    results = [extract.arrived("alex", document_id, f, 11) for f in (front, front, back, back)]
-    assert results == [False, False, True, False]
-
-
-def test_add_a_file_later(call, add):
-    document_id = add(name="Driver license", docType="driver_license")
-    status, body = call("POST", f"/documents/{document_id}/files", {"files": [BACK]})
-    new = body["uploads"][0]["fileId"]
-    assert (status, len(body["uploads"])) == (201, 1)
-    arrive(document_id, new)
-    document = call("GET", f"/documents/{document_id}")[1]
-    assert [f["label"] for f in document["files"]] == ["", "back"]
-    assert all(f["arrived"] for f in document["files"])
-    assert (document["status"], document["docType"]) == ("ready", "driver_license")
-
-
 def test_remove_a_file(call):
     document_id, (front, back) = create(call, FRONT, BACK)
     path = f"/documents/{document_id}/files"

@@ -1,0 +1,372 @@
+import base64
+import io
+
+import anthropic
+import boto3
+import httpx2
+import pypdfium2 as pdfium
+import pytest
+from PIL import Image
+
+import handler as extract
+import models
+import prepare
+import schema
+import store
+from conftest import field
+from test_documents import BACK, FRONT, PDF, arrive, create, old  # noqa: F401
+
+PNG = {"fileName": "a.png", "contentType": "image/png", "size": 10}
+
+
+def picture(kind="JPEG", size=(300, 200), **options):
+    output = io.BytesIO()
+    Image.new("RGB", size, "white").save(output, kind, **options)
+    return output.getvalue()
+
+
+def text_pdf(*pages):
+    """A PDF with real text, one string for each page."""
+    kids = " ".join(f"{4 + 2 * i} 0 R" for i in range(len(pages)))
+    objects = [
+        "<</Type/Catalog/Pages 2 0 R>>", f"<</Type/Pages/Kids[{kids}]/Count {len(pages)}>>",
+        "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+    ]
+    for i, text in enumerate(pages):
+        stream = f"BT /F1 12 Tf 72 700 Td ({text}) Tj ET"
+        objects += [
+            f"<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<</Font<</F1 3 0 R>>>>/Contents {5 + 2 * i} 0 R>>",
+            f"<</Length {len(stream)}>>stream\n{stream}\nendstream",
+        ]
+    data, offsets = "%PDF-1.4\n", []
+    for number, body in enumerate(objects, 1):
+        offsets.append(len(data))
+        data += f"{number} 0 obj{body}endobj\n"
+    table = "".join(f"{offset:010} 00000 n \n" for offset in offsets)
+    size = len(objects) + 1
+    return (f"{data}xref\n0 {size}\n0000000000 65535 f \n{table}"
+            f"trailer<</Size {size}/Root 1 0 R>>\nstartxref\n{len(data)}\n%%EOF").encode()
+
+
+def scanned_pdf(pages=1):
+    first, *rest = [Image.new("RGB", (850, 1100), "white") for _ in range(pages)]
+    output = io.BytesIO()
+    first.save(output, "PDF", save_all=True, append_images=rest)
+    return output.getvalue()
+
+
+def value(key="note", text="x", **changes):
+    return {"key": key, "label": key, "value": text, "type": "text", "sensitive": False, "page": 1} | changes
+
+
+def get(call, document_id):
+    return call("GET", f"/documents/{document_id}")[1]
+
+
+def sent(model):
+    """The kinds of blocks in the last request, without the text ones."""
+    return [b["type"] for b in model.requests[-1]["messages"][0]["content"] if b["type"] != "text"]
+
+
+def run(events):
+    while events:
+        extract.handler(events.pop(0), None)
+
+
+# --- Reading ---
+
+@pytest.mark.parametrize("file, body, kinds", [
+    (PDF, text_pdf("Policy 12"), ["document"]),
+    (PDF, scanned_pdf(2), ["image", "image"]),
+    (PNG, picture("PNG"), ["image"]),
+    (FRONT, picture(), ["image"]),
+])
+def test_each_type_is_read(call, model, file, body, kinds):
+    model.answer["fields"] = [value("document_number", "AB 1")]
+    document_id, files = create(call, file, name="Mine")
+    arrive(document_id, *files, body=body)
+    document = get(call, document_id)
+    assert (document["status"], document["name"], document["docType"]) == ("ready", "Mine", "driver_license")
+    assert document["secondaryName"] == "Ohio driver license, Alex Doe"
+    assert document["fields"][0]["sensitive"] is True
+    assert document["extraction"]["inputTokens"] == 1200
+    assert not {"readId", "readFiles", "retries", "corrected"} & document.keys()
+    assert sent(model) == kinds
+
+
+def test_request(call, model):
+    document_id, files = create(call, FRONT, BACK)
+    arrive(document_id, *files, body=picture())
+    request = model.requests[0]
+    assert request["model"] == "us.anthropic.claude-haiku-4-5-20251001-v1:0"
+    assert request["output_config"].keys() == {"format"}  # Haiku 4.5 rejects effort
+    assert not {"temperature", "top_p", "top_k", "thinking", "tools"} & request.keys()
+    texts = [b["text"] for b in request["messages"][0]["content"] if b["type"] == "text"]
+    assert texts == ["File 1 (front), page 1:", "File 2 (back), page 2:"]
+
+
+def test_front_and_back_are_read_once_even_if_events_repeat(call, model):
+    document_id, (front, back) = create(call, FRONT, BACK)
+    for file_id in (back, back, front, front, back):
+        arrive(document_id, file_id, body=picture())
+    assert len(model.requests) == 1
+    assert sent(model) == ["image", "image"]
+
+
+@pytest.mark.parametrize("body", [b"just text", b"%PDF-1.7 broken", b""])
+def test_not_really_a_pdf(call, model, body):
+    document_id, files = create(call, PDF)
+    arrive(document_id, *files, body=body)
+    document = get(call, document_id)
+    assert document["status"] == "failed" and document["error"].startswith("File 1 ")
+    assert model.requests == []
+
+
+def api_error(kind, status):
+    response = httpx2.Response(status, request=httpx2.Request("POST", "https://test"))
+    return kind("Secret name", response=response, body=None)
+
+
+@pytest.mark.parametrize("change, message", [
+    ({"stop_reason": "refusal"}, "couldn't read"),
+    ({"stop_reason": "max_tokens"}, "too many details"),
+    ({"error": api_error(anthropic.BadRequestError, 400)}, "couldn't read"),
+    ({"error": api_error(anthropic.NotFoundError, 404)}, "isn't set up"),
+    ({"error": api_error(anthropic.RateLimitError, 429)}, "busy"),
+    ({"error": RuntimeError("Secret name")}, "Something went wrong"),
+    ({"answer": {}}, "Something went wrong"),
+])
+def test_failures_have_a_plain_message(call, model, capsys, change, message):
+    vars(model).update(change)
+    document_id, files = create(call, FRONT)
+    arrive(document_id, *files, body=picture())
+    document = get(call, document_id)
+    assert document["status"] == "failed" and message in document["error"]
+    logs = capsys.readouterr().out
+    assert document_id in logs and "Secret" not in logs and "Ohio" not in logs
+
+
+# --- Try again ---
+
+def test_try_again(call, model, invoked):
+    model.stop_reason = "refusal"
+    document_id, files = create(call, FRONT)
+    arrive(document_id, *files, body=picture())
+    path = f"/documents/{document_id}/extract"
+    for _ in range(3):
+        status, body = call("POST", path)
+        assert (status, body["status"], body["error"]) == (202, "processing", None)
+        assert call("POST", path)[0] == 409  # already being read
+        assert len(invoked) == 1
+        run(invoked)
+        assert get(call, document_id)["status"] == "failed"
+    assert call("POST", path)[1]["error"]["code"] == "too_many_tries"
+    assert len(model.requests) == 4
+
+
+def test_try_again_only_when_failed(call, add, invoked):
+    document_id = add()
+    assert call("POST", f"/documents/{document_id}/extract")[0] == 409
+    assert call("POST", f"/documents/{document_id}/extract", user="sam")[0] == 404
+    assert invoked == []
+
+
+def test_two_clicks_at_once_start_one_reading(add, invoked):
+    seen = store.get_document("alex", add(status="failed"))
+    store.read_again(seen)
+    with pytest.raises(store.Conflict):
+        store.read_again(seen)
+    assert len(invoked) == 1
+
+
+def test_document_from_before_several_files_can_be_read(call, model, invoked, old):  # noqa: F811
+    boto3.client("s3").put_object(Bucket="papers-files-test", Key="files/alex/f_old", Body=picture("PNG"))
+    assert call("POST", "/documents/f_old/extract")[0] == 202
+    run(invoked)
+    assert get(call, "f_old")["status"] == "ready"
+
+
+def test_abandoned_upload_can_be_read_without_the_missing_file(call, model, invoked):
+    document_id, (front, _) = create(call, FRONT, BACK)
+    arrive(document_id, front, body=picture())
+    item = store.table.get_item(Key={"userId": "alex", "fileId": document_id})["Item"]
+    for file in item["files"].values():
+        file["addedAt"] = "2020-01-01T00:00:00Z"
+    store.table.put_item(Item=item)
+    assert call("POST", f"/documents/{document_id}/extract")[0] == 202
+    run(invoked)
+    assert get(call, document_id)["status"] == "ready"
+    assert sent(model) == ["image"]
+
+
+# --- Reading again when files change ---
+
+@pytest.fixture
+def license(call, model):
+    """A document that was read, then corrected."""
+    model.answer["fields"] = [value("state", "Ohio"), value("plate", "ABC")]
+    document_id, files = create(call, FRONT, BACK)
+    arrive(document_id, *files, body=picture())
+    status, _ = call("PATCH", f"/documents/{document_id}", {"secondaryName": "My name", "fields": {"state": "Iowa"}})
+    assert status == 200
+    return document_id, files
+
+
+def details(document):
+    return document["secondaryName"], {f["key"]: f["value"] for f in document["fields"]}
+
+
+def test_adding_a_file_reads_again_and_keeps_corrections(call, model, license):
+    document_id, _ = license
+    model.answer |= {"fields": [value("plate", "XYZ")], "doc_type": "visa"}
+    new = call("POST", f"/documents/{document_id}/files", {"files": [BACK]})[1]["uploads"][0]["fileId"]
+    assert get(call, document_id)["status"] == "ready"
+    arrive(document_id, new, body=picture())
+    document = get(call, document_id)
+    assert len(model.requests) == 2 and len(sent(model)) == 3
+    assert details(document) == ("My name", {"plate": "XYZ", "state": "Iowa"})
+    assert document["docType"] == "visa"
+
+
+def test_removing_a_file_reads_again(call, model, invoked, license):
+    document_id, (front, _) = license
+    status, body = call("DELETE", f"/documents/{document_id}/files/{front}")
+    assert (status, body["status"]) == (200, "processing")
+    run(invoked)
+    assert get(call, document_id)["status"] == "ready"
+    assert len(model.requests) == 2 and len(sent(model)) == 1
+
+
+def test_removing_a_file_that_never_arrived_reads_nothing(call, model, invoked, license):
+    document_id, _ = license
+    new = call("POST", f"/documents/{document_id}/files", {"files": [BACK]})[1]["uploads"][0]["fileId"]
+    assert call("DELETE", f"/documents/{document_id}/files/{new}")[1]["status"] == "ready"
+    assert invoked == [] and len(model.requests) == 1
+
+
+def test_details_survive_a_failed_second_reading(call, model, invoked, license):
+    document_id, (front, _) = license
+    model.stop_reason = "refusal"
+    call("DELETE", f"/documents/{document_id}/files/{front}")
+    assert call("PATCH", f"/documents/{document_id}", {"docType": "visa"})[0] == 409  # being read
+    run(invoked)
+    document = get(call, document_id)
+    assert (document["status"], details(document)) == ("failed", ("My name", {"state": "Iowa", "plate": "ABC"}))
+    assert call("PATCH", f"/documents/{document_id}", {"docType": "visa"})[0] == 200
+
+
+def test_a_result_that_is_out_of_date_is_dropped(call, model, license):
+    document_id, _ = license
+    new = call("POST", f"/documents/{document_id}/files", {"files": [BACK]})[1]["uploads"][0]["fileId"]
+    key = {"userId": "alex", "fileId": document_id}
+    extract.arrived("alex", document_id, new, 5)
+    first = extract.claim("alex", document_id)
+    assert extract.claim("alex", document_id) is None
+    store.table.update_item(Key=key, UpdateExpression="REMOVE readFiles")
+    second = extract.claim("alex", document_id)
+    assert extract.save(first, {"status": "failed"}) is False
+    assert extract.save(second, {"status": "ready"}) is True
+
+
+def test_a_document_deleted_while_being_read_stays_deleted(call, license):
+    document_id, _ = license
+    store.table.update_item(Key={"userId": "alex", "fileId": document_id}, UpdateExpression="REMOVE readFiles")
+    document = extract.claim("alex", document_id)
+    call("DELETE", f"/documents/{document_id}")
+    assert extract.save(document, {"status": "ready"}) is False
+    assert store.list_documents("alex") == []
+
+
+# --- Preparing files ---
+
+def as_image(block):
+    data = base64.b64decode(block["source"]["data"])
+    return Image.open(io.BytesIO(data)), len(data)
+
+
+def test_only_ten_pages_are_read_across_files():
+    result = prepare.prepare([
+        ("", "image/jpeg", picture()),
+        ("", "application/pdf", text_pdf(*[f"Page {n}" for n in range(12)])),
+        ("", "image/jpeg", picture()),
+    ])
+    assert (result.pages, len(result.texts)) == (14, 10)
+    assert [b["type"] for b in result.content] == ["text", "image", "text", "document"]
+    assert result.content[2]["text"] == "File 2, pages 2 to 10:"
+    part = pdfium.PdfDocument(base64.b64decode(result.content[3]["source"]["data"]))
+    assert len(part) == 9
+
+
+def test_large_photo_is_turned_upright_and_made_smaller():
+    exif = Image.Exif()
+    exif[0x0112] = 6  # taken with the phone on its side
+    result = prepare.prepare([("", "image/jpeg", picture(size=(6000, 4000), exif=exif))])
+    image, _ = as_image(result.content[1])
+    assert image.width < image.height <= 1568
+
+
+def test_noisy_pages_stay_within_the_limits():
+    noise = io.BytesIO()
+    Image.effect_noise((2500, 2500), 120).convert("RGB").save(noise, "JPEG", quality=95)
+    result = prepare.prepare([("", "image/jpeg", noise.getvalue())] * 10)
+    sizes = [as_image(b)[1] for b in result.content if b["type"] == "image"]
+    assert len(sizes) == 10 and sum(sizes) <= prepare.TOTAL_BYTES
+    assert max(sizes) * 4 / 3 < 5_000_000
+
+
+def test_large_pdf_is_sent_as_images(monkeypatch):
+    monkeypatch.setattr(prepare, "PDF_BYTES", 10)
+    result = prepare.prepare([("", "application/pdf", text_pdf("Hello"))])
+    image, _ = as_image(result.content[1])
+    assert max(image.size) == 1568
+
+
+def test_image_that_would_fill_memory_is_refused():
+    with pytest.raises(prepare.Unreadable):
+        prepare.prepare([("", "image/png", picture("PNG", (11_000, 11_000)))])
+
+
+def test_transparent_picture_gets_a_white_background():
+    output = io.BytesIO()
+    Image.new("RGBA", (50, 50), (0, 0, 0, 0)).save(output, "PNG")
+    image, _ = as_image(prepare.prepare([("", "image/png", output.getvalue())]).content[1])
+    assert image.getpixel((5, 5)) == (255, 255, 255)
+
+
+# --- Checking the answer ---
+
+def test_document_types_match_the_api():
+    assert schema.DOC_TYPES == list(models.DocType.__args__)
+
+
+def test_clean_fields():
+    fields = schema.clean_fields([
+        value("Account Number", "12 34"), value("total", "9.99", page=7),
+        value("total", "$ 5.00", type="number"), value("total_2", "x" * 600, page=2), value("empty", " "),
+        value("expiry_date", "2030-12-01", type="date"), value("issue_date", "2030-02-30", type="date"),
+        value("!!", "PAID"),
+    ], ["Account 1234 paid $5.00", None])
+    assert [(f["key"], f["check"]) for f in fields] == [
+        ("account_number", False), ("total", False), ("total_2", False), ("total_2_2", False),
+        ("expiry_date", False), ("value", False),
+    ]
+    assert fields[0]["sensitive"] and not fields[1]["sensitive"]
+    assert fields[1]["page"] == 2 and len(fields[3]["value"]) == 500
+
+
+def test_value_missing_from_the_text_is_marked():
+    fields = schema.clean_fields([value(text="AB-124"), value(text="ab - 123")], ["Number AB-123"])
+    assert [f["check"] for f in fields] == [True, False]
+
+
+@pytest.mark.parametrize("text, check", [
+    ("$48.20", False), ("$ 48.20", False), ("48.20", False), ("$48", True), ("8.20", True), ("INV-2", True), ("INV-20", False),
+])
+def test_part_of_a_value_is_marked(text, check):
+    assert schema.clean_fields([value(text=text)], ["Total due: $48.20. (Inv-20)"])[0]["check"] is check
+
+
+def test_keep_edited():
+    before = [field("a", "mine", edited=True), field("b", "old"), field("c", "also mine", edited=True)]
+    result = schema.keep_edited([field("b", "new"), field("a", "new")], before)
+    assert [f["value"] for f in result] == ["new", "mine", "also mine"]

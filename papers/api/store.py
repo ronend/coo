@@ -1,5 +1,6 @@
 """Documents in DynamoDB and their files in S3."""
 
+import json
 import os
 import re
 import secrets
@@ -18,6 +19,7 @@ LINK_SECONDS = 300
 UPLOAD_EXPIRES = timedelta(days=1)
 ABANDONED_AFTER = timedelta(hours=1)
 STUCK_AFTER = timedelta(minutes=10)
+MAX_RETRIES = 3
 EXTENSIONS = {"application/pdf": ".pdf", "image/png": ".png", "image/jpeg": ".jpg"}
 # The only file of a document stored before documents could have several.
 ORIGINAL = "original"
@@ -32,6 +34,7 @@ s3 = boto3.client(
     config=Config(signature_version="s3v4", s3={"addressing_style": "virtual"}),
 )
 BUCKET = os.environ["FILES_BUCKET"]
+aws_lambda = boto3.client("lambda", region_name=REGION)
 
 
 class Conflict(Exception):
@@ -174,7 +177,10 @@ def save_changes(before: dict, changes: dict) -> dict:
     """Change the name, or details that haven't changed since they were read."""
     unchanged = Attr("fileId").exists()
     if changes.keys() - {"name"}:
-        unchanged = Attr("status").eq("ready") & Attr("fields").eq(before["fields"])
+        unchanged = Attr("status").eq(before["status"]) & Attr("fields").eq(before["fields"])
+    # Reading again keeps these. Corrected fields are marked one by one.
+    if corrected := changes.keys() & {"secondaryName", "docType"}:
+        changes = changes | {"corrected": sorted(corrected | set(before.get("corrected", [])))}
     return _update(
         before,
         "SET " + ", ".join(f"#{k} = :{k}" for k in changes),
@@ -218,11 +224,43 @@ def label_file(document: dict, file_id: str, label: str) -> dict:
 
 
 def delete_file(document: dict, file_id: str) -> dict:
+    """Remove a file. If the document was read with it, read it again."""
     _store_files(document)
     s3.delete_object(Bucket=BUCKET, Key=_s3_key(document, file_id))
-    return _update(
+    saved = _update(
         document, "REMOVE #files.#id", Attr("fileId").exists(), {"#files": "files", "#id": file_id},
     )
+    files = saved["files"]
+    if all(f["arrived"] for f in files) and sorted(f["fileId"] for f in files) != saved.get("readFiles"):
+        return _start_reading(saved, Attr("fileId").exists())
+    return saved
+
+
+def read_again(document: dict) -> dict:
+    """Read a failed document again."""
+    _store_files(document)
+    retries = document.get("retries", 0)
+    # The count stops a second click, and a late result, from starting it twice.
+    same = Attr("retries").eq(retries) if retries else Attr("retries").not_exists()
+    return _start_reading(document, same & Attr("status").ne("ready"), retries + 1)
+
+
+def _start_reading(document: dict, condition, retries: int | None = None) -> dict:
+    values = {":processing": "processing", ":none": None, ":now": _ago(timedelta())}
+    count = ""
+    if retries:
+        count, values[":retries"] = ", retries = :retries", retries
+    saved = _update(
+        document,
+        f"SET #status = :processing, #error = :none, processingAt = :now{count} REMOVE readFiles, readId",
+        condition, {"#status": "status", "#error": "error"}, values,
+    )
+    aws_lambda.invoke(
+        FunctionName=os.environ["EXTRACT_FUNCTION"],
+        InvocationType="Event",
+        Payload=json.dumps({"userId": document["userId"], "documentId": document["documentId"]}),
+    )
+    return saved
 
 
 def delete_document(document: dict) -> None:
