@@ -3,6 +3,8 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 interface Props {
   label: string;
   value: string;
+  /** Defaults to one line of text. */
+  type?: 'text' | 'date' | 'paragraph';
   options?: { value: string; label: string }[];
   placeholder?: string;
   required?: boolean;
@@ -13,7 +15,7 @@ interface Props {
 }
 
 /** A value that turns into a text box. Enter saves and Esc cancels. */
-export function Editable({ label, value, options, placeholder, required, maxLength = 500, onSave, children }: Props) {
+export function Editable({ label, value, type = 'text', options, placeholder, required, maxLength = 500, onSave, children }: Props) {
   const [draft, setDraft] = useState<string>();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -45,9 +47,11 @@ export function Editable({ label, value, options, placeholder, required, maxLeng
         <select {...shared} value={draft} onChange={(e) => setDraft(e.target.value)}>
           {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
         </select>
+      ) : type === 'paragraph' ? (
+        <textarea {...shared} rows={4} value={draft} maxLength={maxLength} onChange={(e) => setDraft(e.target.value)} />
       ) : (
         <input
-          {...shared} value={draft} maxLength={maxLength} placeholder={placeholder} autoComplete="off"
+          {...shared} type={type} value={draft} maxLength={maxLength} placeholder={placeholder} autoComplete="off"
           onChange={(e) => setDraft(e.target.value)}
         />
       )}

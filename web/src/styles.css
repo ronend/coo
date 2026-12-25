@@ -204,12 +204,45 @@ progress { width: 100%; accent-color: var(--accent); }
 .preview { display: grid; gap: 8px; justify-items: start; }
 h3 { margin: 0; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
 h3::first-letter { text-transform: uppercase; }
-.preview img, .preview iframe {
+.thumbnail img, .thumbnail iframe {
+  display: block;
   width: 100%;
   border: 1px solid var(--hairline);
   border-radius: 8px;
 }
-.preview iframe { height: 60vh; }
+.thumbnail iframe { height: 60vh; }
+.thumbnail { position: relative; width: 100%; }
+.thumbnail button { position: absolute; inset: 0; width: 100%; height: 100%; background: none; cursor: zoom-in; }
+
+.viewer {
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+}
+.viewer[open] { display: grid; grid-template-rows: auto 1fr; }
+.viewer .bar { align-items: center; gap: 12px; margin: 0; padding: 8px 12px; border-bottom: 1px solid var(--hairline); }
+.viewer strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.viewer .actions { flex-shrink: 0; }
+.stage { display: flex; min-width: 0; min-height: 0; overflow: hidden; background: var(--tint); }
+.stage img { flex-shrink: 0; margin: auto; } /* centered, and still scrolls to every edge */
+.stage.zoomed { overflow: auto; cursor: grab; }
+.stage.zoomed:active { cursor: grabbing; }
+.stage iframe { flex: 1; border: 0; }
+.stage p { margin: auto; }
+
+.properties { display: grid; gap: 0 24px; margin: 16px 0; }
+.properties > div { padding: 8px 0; border-bottom: 1px solid var(--hairline); }
+.properties dt { color: var(--muted); font-size: 14px; }
+.properties dd { margin: 0; }
+.properties .value { overflow-wrap: anywhere; white-space: pre-wrap; }
+@media (min-width: 600px) {
+  .properties { grid-template-columns: 1fr 1fr; }
+  .properties .wide { grid-column: 1 / -1; }
+}
 
 .values { margin: 8px 0; padding: 0; list-style: none; }
 .values li { padding: 10px 0; border-bottom: 1px solid var(--hairline); }
@@ -220,4 +253,13 @@ h3::first-letter { text-transform: uppercase; }
 
 .edit { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0; }
 .edit input, .edit select { flex: 1; min-width: 160px; }
+.edit textarea {
+  flex-basis: 100%;
+  padding: 8px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
 .edit p { flex-basis: 100%; margin: 0; }

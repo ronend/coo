@@ -8,9 +8,11 @@ const OPERATORS = { contains: 'contains', eq: 'is', lt: 'is before / under', gt:
 /** The API query for the filters in the page address. */
 function toQuery(params: URLSearchParams): string {
   const query = new URLSearchParams();
-  const [q, type, field, value] = ['q', 'type', 'field', 'value'].map((name) => params.get(name)?.trim());
+  const [q, type, tag, state, field, value] = ['q', 'type', 'tag', 'state', 'field', 'value'].map((name) => params.get(name)?.trim());
   if (q) query.set('q', q);
   if (type) query.append('filter', `doc_type:eq:${type}`);
+  if (tag) query.append('filter', `tag:eq:${tag}`);
+  if (state !== 'all') query.append('filter', `state:eq:${state || 'current'}`);
   if (field && value) query.append('filter', `${field}:${params.get('op') ?? 'contains'}:${value}`);
   return query.toString();
 }
@@ -18,6 +20,7 @@ function toQuery(params: URLSearchParams): string {
 export function DocumentList({ version, onUpload }: { version: number; onUpload: () => void }) {
   const params = useParams();
   const query = toQuery(params);
+  const filtered = query !== toQuery(new URLSearchParams());
   const [result, setResult] = useState<Result>();
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
@@ -35,12 +38,12 @@ export function DocumentList({ version, onUpload }: { version: number; onUpload:
         },
         (e: Error) => current && setError(e.message),
       );
-    timer = window.setTimeout(load, query ? 250 : 0); // wait for a pause in typing
+    timer = window.setTimeout(load, filtered ? 250 : 0); // wait for a pause in typing
     return () => {
       current = false;
       window.clearTimeout(timer);
     };
-  }, [query, version, attempt]);
+  }, [query, filtered, version, attempt]);
 
   const [retryError, setRetryError] = useState('');
   function retry(id: string) {
@@ -51,9 +54,9 @@ export function DocumentList({ version, onUpload }: { version: number; onUpload:
   const set = (changes: Record<string, string>) => go(withParams(changes), true);
   const get = (name: string) => params.get(name) ?? '';
   // Keep a chosen option in its menu even if no document has it any more.
-  const options = (found: string[] = [], chosen: string) =>
+  const options = (found: string[] = [], chosen: string, text = words) =>
     (chosen && !found.includes(chosen) ? [chosen, ...found] : found).map((key) => (
-      <option key={key} value={key}>{words(key)}</option>
+      <option key={key} value={key}>{text(key)}</option>
     ));
 
   return (
@@ -66,6 +69,17 @@ export function DocumentList({ version, onUpload }: { version: number; onUpload:
         <select aria-label="Type" value={get('type')} onChange={(e) => set({ type: e.target.value })}>
           <option value="">All types</option>
           {options(result?.filters.docTypes, get('type'))}
+        </select>
+        {(get('tag') || (result && result.filters.tags.length > 0)) && (
+          <select aria-label="Tag" value={get('tag')} onChange={(e) => set({ tag: e.target.value })}>
+            <option value="">All tags</option>
+            {options(result?.filters.tags, get('tag'), (tag) => tag)}
+          </select>
+        )}
+        <select aria-label="Status" value={get('state')} onChange={(e) => set({ state: e.target.value })}>
+          <option value="">Current</option>
+          <option value="archived">Archived</option>
+          <option value="all">Current and archived</option>
         </select>
         <select
           aria-label="Field" value={get('field')}
@@ -97,10 +111,10 @@ export function DocumentList({ version, onUpload }: { version: number; onUpload:
         <Skeleton />
       ) : result.documents.length > 0 ? (
         <ul className="files">{result.documents.map((d) => <Row key={d.documentId} document={d} onRetry={retry} />)}</ul>
-      ) : query ? (
+      ) : filtered || result.total > 0 ? (
         <div className="notice">
-          <p>No documents match.</p>
-          <button onClick={() => go('/', true)}>Clear filters</button>
+          <p>{filtered ? 'No documents match.' : 'All your documents are archived.'}</p>
+          <button onClick={() => go(filtered ? '/' : '/?state=all', true)}>{filtered ? 'Clear filters' : 'Show them'}</button>
         </div>
       ) : (
         <div className="notice">
@@ -128,7 +142,13 @@ function Row({ document, onRetry }: { document: PaperDocument; onRetry: (id: str
           {status || (document.docType && words(document.docType))}
         </span>
         <span className="muted second">
-          {[document.secondaryName, document.files.length > 1 && `${document.files.length} files`].filter(Boolean).join(' · ')}
+          {[
+            document.state === 'archived' && 'Archived',
+            document.secondaryName,
+            document.tag,
+            document.expiryDate && `Expires ${day(document.expiryDate)}`,
+            document.files.length > 1 && `${document.files.length} files`,
+          ].filter(Boolean).join(' · ')}
         </span>
         <span className="muted side">{day(document.createdAt)}</span>
       </a>

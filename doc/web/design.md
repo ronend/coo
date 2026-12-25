@@ -47,7 +47,7 @@ While a visible document is `uploading` or `processing`, or one of its files has
 
 ```
 coo                                                [Upload]  Sign out
-[ Search documents…        ] [Type ▾] [Field ▾] [contains ▾] [value]
+[ Search documents…  ] [Type ▾] [Tag ▾] [Status ▾] [Field ▾]
 ────────────────────────────────────────────────────────────────────
 Alex passport                                        passport
 US passport, Alex Doe, expires Dec 2030              Dec 23, 2026
@@ -56,8 +56,9 @@ Car insurance                                        Reading…
 ```
 
 - **Upload** opens a small dialog: the document's name, filled in from the first file's name, and a drop zone for one or more files. Each file can have a label, such as "front" or "back". The dialog says that several files make one document. It shows progress and closes when done; if any file fails, nothing is kept.
-- Each row is one document. It shows the name, the number of files if there are several, the second name in muted text, type, date and status ("Reading…", or "No details" with "Try again").
+- Each row is one document. It shows the name, the number of files if there are several, the second name, tag and expiry date in muted text, type, date and reading status ("Reading…", or "No details" with "Try again").
 - Every document is listed and opens with its preview, even if AI hasn't read it or couldn't. Its page then shows the reason and the document, without a values panel.
+- The list shows current documents. The Status filter shows archived ones, or both.
 - Filters are kept in the URL.
 
 **Document**
@@ -72,12 +73,14 @@ Car insurance                                        Reading…
 └───────────────────────┘   Read by AI. Check against the document.
 ```
 
+- **Properties** sit under the title: type, status, issue date, expiry date, tag and description. Each can be edited at any time and shows "Not set" when empty. One button archives a document or makes it current.
 - **Find a value** filters the list as you type, by label and by value. Clearing it brings back the full list to scroll.
 - **Copy** sits beside every value. It copies the full stored value, including hidden ones without showing them, and briefly changes to "Copied".
 - **Edit** turns the value into a text box with Save and Cancel; Enter saves and Esc cancels. Clearing it removes the field. Both names and the type are edited the same way. A corrected value is marked "Edited".
 - Values with `check` set show "Check this" beside them. Saving, even unchanged, clears it.
 - Sensitive values show only their last four characters until "Show" is pressed. Values shorter than eight characters show dots only.
-- The preview uses the browser's own image and PDF display. "Open" shows it in a new tab, since phones show PDFs poorly inside a page.
+- The preview uses the browser's own image and PDF display. "Open" shows it in a new tab.
+- **Full screen.** Clicking a preview opens the file over the whole screen. A picture starts fitted; the buttons, + and −, a pinch, Ctrl and the wheel, or a double-click zoom up to 800%, and dragging moves it. A PDF uses the browser's own viewer, which has pages, scrolling and zoom, so no PDF library is needed. On touch screens a PDF opens in a new tab instead, because phones show only its first page inside a page.
 - With several files, their previews are stacked in order, each under its label. Each file has its own Download, Open and Remove, and its label can be edited.
 - On phones, the values come first and the previews sit below.
 - Delete asks for confirmation.
@@ -113,7 +116,7 @@ The sign-in return address is the page's own address (`window.location.origin`),
 ```
 web/
 ├── src/          App.tsx  SignIn.tsx  auth.ts  http.ts  url.ts  styles.css
-├── src/papers/   DocumentList.tsx  DocumentView.tsx  Upload.tsx  Editable.tsx  api.ts  format.ts
+├── src/papers/   DocumentList.tsx  DocumentView.tsx  Upload.tsx  Editable.tsx  Properties.tsx  Viewer.tsx  api.ts  format.ts
 └── iac/          template.yaml  samconfig.toml
 ```
 

@@ -29,7 +29,12 @@ export interface PaperDocument {
   status: Status;
   error: string | null;
   docType: string | null;
-  summary: string | null;
+  description: string;
+  /** YYYY-MM-DD, or empty. */
+  issueDate: string;
+  expiryDate: string;
+  tag: string;
+  state: 'current' | 'archived';
   /** How much was read; null if the document never was. */
   extraction: { pages: number; pagesRead: number } | null;
   files: DocumentFile[];
@@ -39,7 +44,9 @@ export type DocumentDetails = PaperDocument & { fields: Field[] };
 
 export interface DocumentList {
   documents: PaperDocument[];
-  filters: { docTypes: string[]; fieldKeys: string[] };
+  filters: { docTypes: string[]; tags: string[]; fieldKeys: string[] };
+  /** How many the user has, whatever the filters. */
+  total: number;
 }
 
 export interface NewFile {
@@ -56,6 +63,11 @@ export interface Changes {
   name?: string;
   secondaryName?: string;
   docType?: string;
+  description?: string;
+  issueDate?: string;
+  expiryDate?: string;
+  tag?: string;
+  state?: 'current' | 'archived';
   fields?: Record<string, string>;
 }
 

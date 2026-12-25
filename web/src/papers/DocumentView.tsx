@@ -5,8 +5,10 @@ import {
   type Changes, type DocumentDetails, type DocumentFile, type Field,
 } from './api';
 import { Editable } from './Editable';
-import { DOC_TYPES, day, masked, statusText, words } from './format';
+import { day, masked, statusText } from './format';
+import { Properties } from './Properties';
 import { Upload } from './Upload';
+import { Viewer } from './Viewer';
 
 const MAX_FILES = 10;
 const back = () => go(withParams({ document: '' }));
@@ -93,29 +95,21 @@ export function DocumentView({ id }: { id: string }) {
       </div>
       {error && <p role="alert" className="bad">{error}</p>}
 
-      <Editable label="name" value={document.name} required maxLength={200} onSave={(name) => save({ name })}>
+      <Editable label="title" value={document.name} required maxLength={200} onSave={(name) => save({ name })}>
         {(edit) => <div className="line"><h2>{document.name}</h2>{edit}</div>}
       </Editable>
       {hasDetails && (
-        <>
-          <Editable
-            label="second name" value={document.secondaryName ?? ''} maxLength={200}
-            onSave={(secondaryName) => save({ secondaryName })}
-          >
-            {(edit) => <div className="line muted"><span>{document.secondaryName || 'No second name'}</span>{edit}</div>}
-          </Editable>
-          <Editable
-            label="type" value={document.docType ?? 'other'} options={DOC_TYPES.map((t) => ({ value: t, label: words(t) }))}
-            onSave={(docType) => save({ docType })}
-          >
-            {(edit) => <div className="line muted"><span>{words(document.docType ?? 'other')}</span>{edit}</div>}
-          </Editable>
-          {document.summary && <p>{document.summary}</p>}
-        </>
+        <Editable
+          label="second name" value={document.secondaryName ?? ''} maxLength={200}
+          onSave={(secondaryName) => save({ secondaryName })}
+        >
+          {(edit) => <div className="line muted"><span>{document.secondaryName || 'No second name'}</span>{edit}</div>}
+        </Editable>
       )}
       <p className="muted">
         Added {day(document.createdAt)}{files.length > 1 && ` · ${files.length} files`}
       </p>
+      <Properties document={document} onSave={save} />
 
       {status !== 'ready' && (
         <div className="line">
@@ -216,7 +210,9 @@ interface FileProps {
 function FileView({ document, file, index, onChange }: FileProps) {
   const [url, setUrl] = useState('');
   const [error, setError] = useState('');
+  const [viewing, setViewing] = useState(''); // the link, while the file fills the screen
   const { documentId } = document;
+  const pdf = file.contentType === 'application/pdf';
   const { fileId, arrived } = file;
   const several = document.files.length > 1;
   const title = file.label || (several ? `File ${index + 1}` : '');
@@ -246,6 +242,12 @@ function FileView({ document, file, index, onChange }: FileProps) {
     }
   }
 
+  async function view() {
+    // Phones show only a PDF's first page inside a page, but have a good viewer of their own.
+    if (pdf && (window.matchMedia('(pointer: coarse)').matches || !navigator.pdfViewerEnabled)) return open();
+    setViewing(await getLink(documentId, fileId, true));
+  }
+
   async function remove() {
     if (window.confirm(`Remove “${about}” from this document?`)) onChange(await deleteFile(documentId, fileId));
   }
@@ -259,9 +261,15 @@ function FileView({ document, file, index, onChange }: FileProps) {
         {(edit) => (several || file.label ? <div className="line"><h3>{title}</h3>{edit}</div> : null)}
       </Editable>
       {!arrived && <p className="muted">Uploading…</p>}
-      {url && (file.contentType === 'application/pdf'
-        ? <iframe src={url} title={title || document.name} />
-        : <img src={url} alt={title || document.name} />)}
+      {url && (
+        <div className="thumbnail">
+          {pdf
+            ? <iframe src={`${url}#toolbar=0&view=FitH`} title={title || document.name} tabIndex={-1} />
+            : <img src={url} alt={title || document.name} />}
+          <button aria-label={`View ${about} full screen`} title="View full screen" onClick={() => attempt(view)} />
+        </div>
+      )}
+      {viewing && <Viewer url={viewing} title={[document.name, title].filter(Boolean).join(' - ')} pdf={pdf} onClose={() => setViewing('')} />}
       {error && <p role="alert" className="bad">{error}</p>}
       {arrived && (
         <div className="line">
