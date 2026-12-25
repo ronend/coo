@@ -99,7 +99,7 @@ def find_file(document: dict, file_id: str) -> dict:
 
 
 def public(document: dict) -> dict:
-    hidden = ("userId", "expiresAt", "processingAt", "readFiles", "readId", "retries", "corrected")
+    hidden = ("userId", "expiresAt", "processingAt", "readFiles", "readId", "retries", "corrected", "storedFields")
     files = [{k: v for k, v in f.items() if k not in ("addedAt", "position")} for f in document["files"]]
     return {k: v for k, v in document.items() if k not in hidden} | {"files": files}
 
@@ -142,6 +142,7 @@ def list_documents(user: User, q: str = "", filter: Annotated[list[str], Query()
     return {
         "documents": [{k: v for k, v in public(d).items() if k != "fields"} for d in found],
         "filters": filters.choices(documents),
+        "total": len(documents),
     }
 
 
@@ -156,9 +157,11 @@ def correct_document(document_id: str, body: Changes, user: User):
     changes = body.model_dump(exclude_unset=True)
     # A document that was read before keeps its details if reading it again fails.
     has_details = document["status"] == "ready" or (document["status"] == "failed" and document["extraction"])
-    # The name is the user's own, so it can change at any time.
-    if not has_details and changes.keys() - {"name"}:
-        raise ApiError(409, "wrong_status", "Details can be corrected once the document has been read.")
+    if "fields" in changes and not has_details:
+        raise ApiError(409, "wrong_status", "Values can be corrected once the document has been read.")
+    for name, label in (("issueDate", "Issue date"), ("expiryDate", "Expiry date")):
+        if changes.get(name) and not is_date(changes[name]):
+            raise ApiError(400, "invalid_date", f"{label} must be a real date, as YYYY-MM-DD.")
     if "fields" in changes:
         changes["fields"] = corrected(document["fields"], changes["fields"])
     return public(store.save_changes(document, changes) if changes else document)

@@ -17,6 +17,7 @@ DocType = Literal[
 ]
 Name = Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)]
 Label = Annotated[str, StringConstraints(strip_whitespace=True, max_length=50)]
+Description = Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)]
 Value = Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)]
 
 
@@ -51,6 +52,11 @@ class Changes(BaseModel):
     name: Annotated[Name, StringConstraints(min_length=1)] = None
     secondaryName: Name = None
     docType: DocType = None
+    description: Description = None
+    issueDate: Value = None  # YYYY-MM-DD, or empty
+    expiryDate: Value = None
+    tag: Label = None
+    state: Literal["current", "archived"] = None
     fields: dict[str, Value] = None
 
 

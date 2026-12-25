@@ -20,6 +20,9 @@ UPLOAD_EXPIRES = timedelta(days=1)
 ABANDONED_AFTER = timedelta(hours=1)
 STUCK_AFTER = timedelta(minutes=10)
 MAX_RETRIES = 3
+# Properties the AI fills in. Once the user changes one, reading again keeps it.
+FROM_AI = {"secondaryName", "docType", "description", "issueDate", "expiryDate"}
+DATES = {"issueDate": "issue_date", "expiryDate": "expiry_date"}
 EXTENSIONS = {"application/pdf": ".pdf", "image/png": ".png", "image/jpeg": ".jpg"}
 # The only file of a document stored before documents could have several.
 ORIGINAL = "original"
@@ -69,10 +72,24 @@ def _plain(value):
     return value
 
 
+def _add_properties(document: dict) -> None:
+    """Fill in what a document stored before it had these properties lacks."""
+    summary = document.pop("summary", None)
+    document.setdefault("description", summary or "")
+    document.setdefault("tag", "")
+    document.setdefault("state", "current")
+    # The two dates used to be among the fields.
+    fields = document["storedFields"] = document["fields"]
+    for name, key in DATES.items():
+        document.setdefault(name, next((f["value"] for f in fields if f["key"] == key), ""))
+    document["fields"] = [f for f in fields if f["key"] not in DATES.values()]
+
+
 def _load(item: dict) -> dict:
     """A stored item as a document, with its files as a list in order."""
     document = _plain(item)
     document["documentId"] = document.pop("fileId")
+    _add_properties(document)
 
     if "files" not in document:
         document["files"] = {ORIGINAL: {
@@ -144,7 +161,11 @@ def create_document(user_id: str, name: str, files: list[dict]) -> dict:
         "status": "uploading",
         "error": None,
         "docType": None,
-        "summary": None,
+        "description": "",
+        "issueDate": "",
+        "expiryDate": "",
+        "tag": "",
+        "state": "current",
         "fields": [],
         "extraction": None,
         "files": _new_files(files, 0),
@@ -174,12 +195,15 @@ def _update(document: dict, expression: str, condition, names: dict, values: dic
 
 
 def save_changes(before: dict, changes: dict) -> dict:
-    """Change the name, or details that haven't changed since they were read."""
+    """Change properties, or fields that haven't changed since they were read."""
     unchanged = Attr("fileId").exists()
-    if changes.keys() - {"name"}:
-        unchanged = Attr("status").eq(before["status"]) & Attr("fields").eq(before["fields"])
-    # Reading again keeps these. Corrected fields are marked one by one.
-    if corrected := changes.keys() & {"secondaryName", "docType"}:
+    corrected = changes.keys() & FROM_AI
+    if "fields" in changes:
+        unchanged = Attr("status").eq(before["status"]) & Attr("fields").eq(before["storedFields"])
+        if before["fields"] != before["storedFields"]:
+            # An older document, with its dates only among the fields being replaced.
+            changes = {name: before[name] for name in DATES} | changes
+    if corrected:
         changes = changes | {"corrected": sorted(corrected | set(before.get("corrected", [])))}
     return _update(
         before,

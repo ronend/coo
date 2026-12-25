@@ -216,6 +216,39 @@ def details(document):
     return document["secondaryName"], {f["key"]: f["value"] for f in document["fields"]}
 
 
+def test_properties_are_filled_in(call, model):
+    model.answer |= {"issue_date": "2024-12-01", "expiry_date": "2030-02-30"}
+    model.answer["fields"] = [value("expiry_date", "2031-01-01", type="date"), value("plate", "A")]
+    document_id, files = create(call, FRONT)
+    arrive(document_id, *files, body=picture())
+    document = get(call, document_id)
+    assert (document["description"], document["issueDate"]) == ("A driver license.", "2024-12-01")
+    assert document["expiryDate"] == ""  # not a real date
+    assert [f["key"] for f in document["fields"]] == ["plate"]
+    assert (document["tag"], document["state"]) == ("", "current")
+
+
+def test_changes_made_while_being_read_are_kept(call, model, monkeypatch):
+    document_id, files = create(call, FRONT)
+    answer = model.create
+
+    def slow(**request):
+        assert call("PATCH", f"/documents/{document_id}", {"expiryDate": "2040-01-01", "tag": "car"})[0] == 200
+        return answer(**request)
+
+    model.create = slow
+    model.answer["expiry_date"] = "2030-01-01"
+    arrive(document_id, *files, body=picture())
+    document = get(call, document_id)
+    assert (document["status"], document["expiryDate"], document["tag"]) == ("ready", "2040-01-01", "car")
+
+
+def test_edited_date_of_an_older_document_is_kept():
+    before = [field("expiry_date", "2031-01-01", "date", edited=True)]
+    assert schema.take_dates({"issue_date": "", "expiry_date": "2030-01-01"}, before)["expiryDate"] == "2031-01-01"
+    assert schema.keep_edited([], before) == []
+
+
 def test_adding_a_file_reads_again_and_keeps_corrections(call, model, license):
     document_id, _ = license
     model.answer |= {"fields": [value("plate", "XYZ")], "doc_type": "visa"}
@@ -248,7 +281,7 @@ def test_details_survive_a_failed_second_reading(call, model, invoked, license):
     document_id, (front, _) = license
     model.stop_reason = "refusal"
     call("DELETE", f"/documents/{document_id}/files/{front}")
-    assert call("PATCH", f"/documents/{document_id}", {"docType": "visa"})[0] == 409  # being read
+    assert call("PATCH", f"/documents/{document_id}", {"fields": {"plate": "X"}})[0] == 409  # being read
     run(invoked)
     document = get(call, document_id)
     assert (document["status"], details(document)) == ("failed", ("My name", {"state": "Iowa", "plate": "ABC"}))

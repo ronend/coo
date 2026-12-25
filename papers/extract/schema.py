@@ -10,6 +10,7 @@ DOC_TYPES = [
     "contract", "bank_statement", "tax", "certificate", "letter", "other",
 ]
 ALWAYS_SENSITIVE = {"document_number", "account_number"}
+DATES = {"issueDate": "issue_date", "expiryDate": "expiry_date"}
 MAX_FIELDS = 100
 MAX_VALUE = 500
 
@@ -24,7 +25,9 @@ def _object(**properties) -> dict:
 SCHEMA = _object(
     secondary_name={"type": "string"},
     doc_type={"type": "string", "enum": DOC_TYPES},
-    summary={"type": "string"},
+    description={"type": "string"},
+    issue_date={"type": "string"},
+    expiry_date={"type": "string"},
     fields={"type": "array", "items": _object(
         key={"type": "string"},
         label={"type": "string"},
@@ -61,10 +64,19 @@ def clean_fields(found: list[dict], page_texts: list[str | None]) -> list[dict]:
     return fields[:MAX_FIELDS]
 
 
+def take_dates(found: dict, before: list[dict]) -> dict:
+    """The document's two main dates, each empty if there is none."""
+    # In older documents they were among the fields, and could be corrected there.
+    edited = {f["key"]: f["value"] for f in before if f["edited"]}
+    dates = {name: edited.get(key, found[key].strip()) for name, key in DATES.items()}
+    return {name: value if _is_date(value) else "" for name, value in dates.items()}
+
+
 def keep_edited(fields: list[dict], before: list[dict]) -> list[dict]:
     """The new fields, with every value the user corrected put back."""
     edited = {f["key"]: f for f in before if f["edited"]}
-    return [edited.pop(f["key"], f) for f in fields] + list(edited.values())
+    result = [edited.pop(f["key"], f) for f in fields] + list(edited.values())
+    return [f for f in result if f["key"] not in DATES.values()]
 
 
 def _unique(key: str, used: set[str]) -> str:

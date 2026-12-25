@@ -18,7 +18,7 @@ from botocore.exceptions import ClientError
 
 import prompt
 from prepare import Unreadable, prepare
-from schema import clean_fields, keep_edited
+from schema import clean_fields, keep_edited, take_dates
 
 REGION = os.environ.get("AWS_REGION", "us-east-1")
 BUCKET = os.environ["FILES_BUCKET"]
@@ -112,12 +112,13 @@ def extract(document: dict, log: dict) -> dict:
     answer, usage = prompt.ask(prepared.content)
     log |= {"inputTokens": usage.input_tokens, "outputTokens": usage.output_tokens}
     found = json.loads(answer)
-    result = {
+    return {
         "status": "ready",
         "error": None,
         "secondaryName": found["secondary_name"].strip()[:200],
         "docType": found["doc_type"],
-        "summary": found["summary"].strip()[:500],
+        "description": found["description"].strip()[:1000],
+        **take_dates(found, document["fields"]),
         "fields": keep_edited(clean_fields(found["fields"], prepared.texts), document["fields"]),
         "extraction": {
             "model": prompt.MODEL,
@@ -128,19 +129,29 @@ def extract(document: dict, log: dict) -> dict:
             "outputTokens": usage.output_tokens,
         },
     }
-    # Keep a second name or type that the user corrected.
-    return {k: v for k, v in result.items() if k not in document.get("corrected", [])}
 
 
 def save(document: dict, result: dict) -> bool:
     """Save the result, unless the document was deleted or is being read again."""
-    return _update(
-        document["userId"], document["fileId"],
-        UpdateExpression="SET " + ", ".join(f"#{k} = :{k}" for k in result),
-        ConditionExpression="readId = :read",
-        ExpressionAttributeNames={f"#{k}": k for k in result},
-        ExpressionAttributeValues={f":{k}": v for k, v in result.items()} | {":read": document["readId"]},
-    )
+    key = {"userId": document["userId"], "fileId": document["fileId"]}
+    for _ in range(5):
+        # The user can change properties while the document is being read. Keep those.
+        latest = table.get_item(Key=key, ConsistentRead=True).get("Item", {})
+        corrected = latest.get("corrected", [])
+        kept = {k: v for k, v in result.items() if k not in corrected}
+        if latest.get("readId") != document["readId"]:
+            return False
+        if _update(
+            document["userId"], document["fileId"],
+            UpdateExpression="SET " + ", ".join(f"#{k} = :{k}" for k in kept),
+            ConditionExpression="readId = :read AND "
+                                + ("corrected = :corrected" if corrected else "attribute_not_exists(corrected)"),
+            ExpressionAttributeNames={f"#{k}": k for k in kept},
+            ExpressionAttributeValues={f":{k}": v for k, v in kept.items()} | {":read": document["readId"]}
+                                      | ({":corrected": corrected} if corrected else {}),
+        ):
+            return True
+    return False
 
 
 def _files(document: dict) -> list[dict]:

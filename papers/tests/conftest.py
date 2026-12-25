@@ -42,7 +42,7 @@ class Model:
         self.requests, self.error, self.stop_reason = [], None, "end_turn"
         self.answer = {
             "secondary_name": "Ohio driver license, Alex Doe", "doc_type": "driver_license",
-            "summary": "A driver license.", "fields": [],
+            "description": "A driver license.", "issue_date": "", "expiry_date": "", "fields": [],
         }
 
     def create(self, **request):

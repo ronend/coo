@@ -8,6 +8,11 @@ BUILT_IN = {
     "doc_type": "docType",
     "created_at": "createdAt",
     "status": "status",
+    "issue_date": "issueDate",
+    "expiry_date": "expiryDate",
+    "description": "description",
+    "tag": "tag",
+    "state": "state",
 }
 
 
@@ -29,7 +34,7 @@ def visible_fields(record: dict) -> list[dict]:
 def matches_text(record: dict, q: str) -> bool:
     doc_type = record.get("docType") or ""
     texts = [
-        record["name"], record.get("secondaryName"), record.get("summary"),
+        record["name"], record.get("secondaryName"), record["description"], record["tag"],
         doc_type, doc_type.replace("_", " "),
         *(f["label"] for f in record["files"]),
         *(f["value"] for f in visible_fields(record)),
@@ -49,7 +54,7 @@ def matches(record: dict, field: str, operator: str, wanted: str) -> bool:
     else:
         found = next((f for f in visible_fields(record) if f["key"] == field), None)
         value, kind = (found["value"], found["type"]) if found else (None, "text")
-    return value is not None and compare(value, kind, operator, wanted)
+    return bool(value) and compare(value, kind, operator, wanted)
 
 
 def compare(value: str, kind: str, operator: str, wanted: str) -> bool:
@@ -76,7 +81,10 @@ def _number(text: str) -> float | None:
 
 def choices(records: list[dict]) -> dict:
     """What the UI can offer in its filter menus."""
+    keys = {f["key"] for r in records for f in visible_fields(r)}
+    keys |= {key for key in ("issue_date", "expiry_date") if any(r[BUILT_IN[key]] for r in records)}
     return {
         "docTypes": sorted({r["docType"] for r in records if r.get("docType")}),
-        "fieldKeys": sorted({f["key"] for r in records for f in visible_fields(r)}),
+        "tags": sorted({r["tag"] for r in records if r["tag"]}),
+        "fieldKeys": sorted(keys),
     }
