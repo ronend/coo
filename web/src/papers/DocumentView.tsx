@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { go, useParams, withParams } from '../url';
 import {
-  correctDocument, deleteDocument, deleteFile, getDocument, getLink, isWaiting, labelFile, markItem, readAgain,
-  type Changes, type DocumentDetails, type DocumentFile, type Field,
+  addField, correctDocument, deleteDocument, deleteFile, getDocument, getLink, isWaiting, labelFile, markItem, readAgain,
+  type Changes, type DocumentDetails, type DocumentFile, type Field, type NewField,
 } from './api';
+import { AddField } from './AddField';
 import { Editable } from './Editable';
 import { day, masked, statusText } from './format';
 import { CopyButton, Mark } from './Icons';
@@ -64,6 +65,7 @@ export function DocumentView({ id }: { id: string }) {
   }
   const save = async (changes: Changes) => setDocument(await correctDocument(id, changes));
 
+  const add = async (field: NewField) => setDocument(await addField(id, field));
   const mark = async (item: string, marked: boolean) => setDocument(await markItem(id, item, marked));
 
   const from = useParams().get('page') === 'subject' ? 'Subject' : 'Documents';
@@ -81,7 +83,9 @@ export function DocumentView({ id }: { id: string }) {
 
   const { files, status, extraction } = document;
   // A document that was read before keeps its details if reading it again fails.
-  const hasDetails = status === 'ready' || (status === 'failed' && extraction !== null);
+  const neverRead = document.unread && extraction === null;
+  const hasDetails = (status === 'ready' && !neverRead) || (status === 'failed' && extraction !== null);
+  const showValues = hasDetails || (status !== 'processing' && (unlocked || document.fields.length > 0));
   const previews = (
     <div className="previews">
       {files.map((file, index) => (
@@ -133,13 +137,19 @@ export function DocumentView({ id }: { id: string }) {
             {status === 'failed' && <button className="small" onClick={retry}>Try again</button>}
           </div>
         )}
+        {document.unread && (
+          <div className="line">
+            <p>{neverRead ? 'Fields were not extracted.' : 'Some files were added without extracting their fields.'}</p>
+            {unlocked && <button className="small" onClick={retry}>Extract fields with AI</button>}
+          </div>
+        )}
         {hasDetails && extraction && extraction.pages > extraction.pagesRead && (
           <p className="muted">Only the first {extraction.pagesRead} of {extraction.pages} pages were read.</p>
         )}
-        {hasDetails ? (
+        {showValues ? (
           <div className="columns">
             <section aria-label="Details">
-              <Values document={document} onSave={(key, value) => save({ fields: { [key]: value } })} onMark={mark} />
+              <Values document={document} read={hasDetails} onAdd={add} onSave={(key, value) => save({ fields: { [key]: value } })} onMark={mark} />
             </section>
             {previews}
           </div>
@@ -160,19 +170,25 @@ export function DocumentView({ id }: { id: string }) {
 
 interface ValuesProps {
   document: DocumentDetails;
+  /** Whether AI has read the document. */
+  read: boolean;
+  onAdd: (field: NewField) => Promise<void>;
   onSave: (key: string, value: string) => Promise<void>;
   onMark: (item: string, marked: boolean) => Promise<void>;
 }
 
-function Values({ document: { fields, marked }, onSave, onMark }: ValuesProps) {
+function Values({ document: { fields, marked }, read, onAdd, onSave, onMark }: ValuesProps) {
+  const unlocked = useUnlocked();
   const [find, setFind] = useState('');
   const text = find.trim().toLowerCase();
   const shown = fields.filter((f) =>
     [f.label, f.value, f.type === 'date' ? day(f.value) : ''].some((part) => part.toLowerCase().includes(text)));
   return (
     <>
-      <input type="search" className="wide" placeholder="Find a value…" aria-label="Find a value"
-        value={find} onChange={(e) => setFind(e.target.value)} />
+      {fields.length > 0 && (
+        <input type="search" className="wide" placeholder="Find a value…" aria-label="Find a value"
+          value={find} onChange={(e) => setFind(e.target.value)} />
+      )}
       <ul className="values">
         {shown.map((field) => (
           <Value
@@ -181,8 +197,9 @@ function Values({ document: { fields, marked }, onSave, onMark }: ValuesProps) {
           />
         ))}
       </ul>
-      {shown.length === 0 && <p className="muted">{fields.length ? 'No values match.' : 'No values were found.'}</p>}
-      <p className="muted">Read by AI. Check against the document.</p>
+      {shown.length === 0 && <p className="muted">{fields.length ? 'No values match.' : read ? 'No values were found.' : 'No fields yet.'}</p>}
+      {unlocked && <AddField onAdd={onAdd} />}
+      {read && <p className="muted">Read by AI. Check against the document.</p>}
     </>
   );
 }
@@ -209,7 +226,7 @@ function Value({ field, marked, onSave, onMark }: ValueProps) {
       <div className="muted label">
         {field.label}
         {field.check && <span className="tag warn">Check this</span>}
-        {field.edited && <span className="tag">Edited</span>}
+        {field.edited && <span className="tag">{field.page === null ? 'Added' : 'Edited'}</span>}
       </div>
       <div className="line">
         {field.sensitive && !visible ? <span className="value">{text}</span> : (

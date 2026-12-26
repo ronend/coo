@@ -8,7 +8,8 @@ export interface Field {
   value: string;
   type: 'text' | 'date' | 'number';
   sensitive: boolean;
-  page: number;
+  /** Null for a field the user added. */
+  page: number | null;
   check: boolean;
   edited: boolean;
 }
@@ -42,6 +43,8 @@ export interface PaperDocument {
   /** How much was read; null if the document never was. */
   extraction: { pages: number; pagesRead: number } | null;
   files: DocumentFile[];
+  /** Ready, but AI hasn't read all its files because the user didn't ask for it. */
+  unread: boolean;
 }
 
 export type DocumentDetails = PaperDocument & { fields: Field[] };
@@ -66,6 +69,13 @@ export interface NewFile {
 interface Started {
   document: DocumentDetails;
   uploads: { fileId: string; url: string; fields: Record<string, string> }[];
+}
+
+export interface NewField {
+  label: string;
+  value: string;
+  type: Field['type'];
+  sensitive: boolean;
 }
 
 export interface Changes {
@@ -98,6 +108,8 @@ export const listDocuments = (query: URLSearchParams) => request<DocumentList>(`
 export const getDocument = (id: string) => request<DocumentDetails>(`${DOCUMENTS}/${id}`);
 export const correctDocument = (id: string, changes: Changes) =>
   request<DocumentDetails>(`${DOCUMENTS}/${id}`, json('PATCH', changes));
+export const addField = (id: string, field: NewField) =>
+  request<DocumentDetails>(`${DOCUMENTS}/${id}/fields`, json('POST', { fields: [field] }));
 export const markItem = (id: string, item: string, marked: boolean) =>
   request<DocumentDetails>(`${DOCUMENTS}/${id}/marks`, json('PATCH', { item, marked }));
 export const readAgain = (id: string) => request<DocumentDetails>(`${DOCUMENTS}/${id}/extract`, { method: 'POST' });
@@ -127,8 +139,10 @@ export const listCards = (subject: string) =>
 type Progress = (percent: number) => void;
 
 /** Save files as one new document. If any of them fails, nothing is kept. */
-export async function createDocument(name: string, files: NewFile[], onProgress: Progress, signal: AbortSignal) {
-  const started = await request<Started>(DOCUMENTS, json('POST', { name, files: describe(files) }));
+export async function createDocument(
+  name: string, files: NewFile[], readWithAi: boolean, onProgress: Progress, signal: AbortSignal,
+) {
+  const started = await request<Started>(DOCUMENTS, json('POST', { name, files: describe(files), readWithAi }));
   const { documentId } = started.document;
   await sendAll(started, files, onProgress, signal).catch(async (error) => {
     await deleteDocument(documentId).catch(() => {});
@@ -137,8 +151,10 @@ export async function createDocument(name: string, files: NewFile[], onProgress:
 }
 
 /** Add files to a document. If any of them fails, none is added. */
-export async function addFiles(id: string, files: NewFile[], onProgress: Progress, signal: AbortSignal) {
-  const started = await request<Started>(`${DOCUMENTS}/${id}/files`, json('POST', { files: describe(files) }));
+export async function addFiles(
+  id: string, files: NewFile[], readWithAi: boolean, onProgress: Progress, signal: AbortSignal,
+) {
+  const started = await request<Started>(`${DOCUMENTS}/${id}/files`, json('POST', { files: describe(files), readWithAi }));
   await sendAll(started, files, onProgress, signal).catch(async (error) => {
     for (const { fileId } of started.uploads) await deleteFile(id, fileId).catch(() => {});
     throw error;

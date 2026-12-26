@@ -56,6 +56,7 @@ Car insurance                                        Reading…
 ```
 
 - **Upload** opens a small dialog: the document's name, filled in from the first file's name, and a drop zone for one or more files. Each file can have a label, such as "front" or "back". The dialog says that several files make one document. It shows progress and closes when done; if any file fails, nothing is kept.
+- "Extract fields with AI" is a checkbox in the dialog, off by default, also when adding files. Without it, nothing is sent to the model. A document with files that weren't read says so, and offers the same action once unlocked.
 - Each row is one document. It shows the name, the number of files if there are several, the second name, subject, tags and expiry date in muted text, type, date and reading status ("Reading…", or "No details" with "Try again").
 - Every document is listed and opens with its preview, even if AI hasn't read it or couldn't. Its page then shows the reason and the document, without a values panel.
 - The list shows current documents. The Status filter shows archived ones, or both.
@@ -78,7 +79,8 @@ Car insurance                                        Reading…
 - **Find a value** filters the list as you type, by label and by value. Clearing it brings back the full list to scroll.
 - **Copy** is an icon beside every value, properties included. It copies the full stored value, including hidden ones without showing them, and briefly turns into a tick. Screen readers hear "Copied".
 - **Mark** is a star beside every value. A filled star means the value is on the document's card. Marking needs Unlock; a locked page shows only the filled stars.
-- Clearing an extracted value removes the field. A corrected value is marked "Edited".
+- **Add field** appears at the end of the values once unlocked, also on documents AI hasn't read. It asks for a name, a kind (text, date or number) and a value, and whether to hide it. The field is marked "Added", and works like the others.
+- Clearing a value removes the field. A corrected value is marked "Edited".
 - Values with `check` set show "Check this" beside them. Correcting the value clears it, and so does "It's right".
 - Sensitive values show only their last four characters until "Show" is pressed. Values shorter than eight characters show dots only. A hidden value must be shown before it can be changed.
 - The preview uses the browser's own image and PDF display. "Open" shows it in a new tab.
@@ -122,7 +124,7 @@ The sign-in return address is the page's own address (`window.location.origin`),
 ```
 web/
 ├── src/          App.tsx  SignIn.tsx  auth.ts  http.ts  url.ts  styles.css
-├── src/papers/   DocumentList.tsx  DocumentView.tsx  Upload.tsx  Editable.tsx  Properties.tsx  Subjects.tsx  SubjectPage.tsx  Icons.tsx  Viewer.tsx  api.ts  format.ts  lock.ts
+├── src/papers/   DocumentList.tsx  DocumentView.tsx  Upload.tsx  Editable.tsx  Properties.tsx  Subjects.tsx  SubjectPage.tsx  AddField.tsx  Icons.tsx  Viewer.tsx  api.ts  format.ts  lock.ts
 └── iac/          template.yaml  samconfig.toml
 ```
 

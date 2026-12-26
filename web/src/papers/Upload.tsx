@@ -19,6 +19,7 @@ export function Upload({ documentId, room = MAX_FILES, onClose, onDone }: Props)
   const stop = useRef(new AbortController());
   const [files, setFiles] = useState<NewFile[]>([]);
   const [name, setName] = useState('');
+  const [readWithAi, setReadWithAi] = useState(false);
   const [progress, setProgress] = useState<number>();
   const [error, setError] = useState('');
   const [over, setOver] = useState(false);
@@ -51,8 +52,8 @@ export function Upload({ documentId, room = MAX_FILES, onClose, onDone }: Props)
     stop.current = new AbortController();
     try {
       const { signal } = stop.current;
-      if (documentId) await addFiles(documentId, files, setProgress, signal);
-      else await createDocument(name, files, setProgress, signal);
+      if (documentId) await addFiles(documentId, files, readWithAi, setProgress, signal);
+      else await createDocument(name, files, readWithAi, setProgress, signal);
       onDone();
       dialog.current?.close();
     } catch (e) {
@@ -122,6 +123,16 @@ export function Upload({ documentId, room = MAX_FILES, onClose, onDone }: Props)
               : 'A document can have several files, such as the front and back of a card.'}
           </p>
         )}
+        <label className="check">
+          <input
+            type="checkbox" checked={readWithAi} disabled={busy} aria-describedby="read-note"
+            onChange={(e) => setReadWithAi(e.target.checked)}
+          />
+          Extract fields with AI
+        </label>
+        <p id="read-note" className="muted note">
+          {documentId ? 'AI reads all the files of this document, not only the new ones.' : 'You can also do this later.'}
+        </p>
         {busy && <progress max={100} value={progress} aria-label="Upload progress" />}
         {error && <p role="alert" className="bad">{error}</p>}
         <div className="actions">
