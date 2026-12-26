@@ -8,9 +8,10 @@ const OPERATORS = { contains: 'contains', eq: 'is', lt: 'is before / under', gt:
 /** The API query for the filters in the page address. */
 function toQuery(params: URLSearchParams): string {
   const query = new URLSearchParams();
-  const [q, type, tag, state, field, value] = ['q', 'type', 'tag', 'state', 'field', 'value'].map((name) => params.get(name)?.trim());
+  const [q, type, subject, tag, state, field, value] = ['q', 'type', 'subject', 'tag', 'state', 'field', 'value'].map((name) => params.get(name)?.trim());
   if (q) query.set('q', q);
   if (type) query.append('filter', `doc_type:eq:${type}`);
+  if (subject) query.append('filter', `subject:eq:${subject}`);
   if (tag) query.append('filter', `tag:eq:${tag}`);
   if (state !== 'all') query.append('filter', `state:eq:${state || 'current'}`);
   if (field && value) query.append('filter', `${field}:${params.get('op') ?? 'contains'}:${value}`);
@@ -70,6 +71,12 @@ export function DocumentList({ version, onUpload }: { version: number; onUpload:
           <option value="">All types</option>
           {options(result?.filters.docTypes, get('type'))}
         </select>
+        {(get('subject') || (result && result.filters.subjects.length > 0)) && (
+          <select aria-label="Subject" value={get('subject')} onChange={(e) => set({ subject: e.target.value })}>
+            <option value="">All subjects</option>
+            {options(result?.filters.subjects, get('subject'), (subject) => subject)}
+          </select>
+        )}
         {(get('tag') || (result && result.filters.tags.length > 0)) && (
           <select aria-label="Tag" value={get('tag')} onChange={(e) => set({ tag: e.target.value })}>
             <option value="">All tags</option>
@@ -144,8 +151,9 @@ function Row({ document, onRetry }: { document: PaperDocument; onRetry: (id: str
         <span className="muted second">
           {[
             document.state === 'archived' && 'Archived',
+            document.subject,
             document.secondaryName,
-            document.tag,
+            document.tags.join(', '),
             document.expiryDate && `Expires ${day(document.expiryDate)}`,
             document.files.length > 1 && `${document.files.length} files`,
           ].filter(Boolean).join(' · ')}

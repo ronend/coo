@@ -29,11 +29,13 @@ export interface PaperDocument {
   status: Status;
   error: string | null;
   docType: string | null;
+  /** Who or what the document belongs to, or empty. */
+  subject: string;
   description: string;
   /** YYYY-MM-DD, or empty. */
   issueDate: string;
   expiryDate: string;
-  tag: string;
+  tags: string[];
   state: 'current' | 'archived';
   /** How much was read; null if the document never was. */
   extraction: { pages: number; pagesRead: number } | null;
@@ -44,9 +46,14 @@ export type DocumentDetails = PaperDocument & { fields: Field[] };
 
 export interface DocumentList {
   documents: PaperDocument[];
-  filters: { docTypes: string[]; tags: string[]; fieldKeys: string[] };
+  filters: { docTypes: string[]; subjects: string[]; tags: string[]; fieldKeys: string[] };
   /** How many the user has, whatever the filters. */
   total: number;
+}
+
+export interface Subject {
+  name: string;
+  documents: number;
 }
 
 export interface NewFile {
@@ -63,10 +70,11 @@ export interface Changes {
   name?: string;
   secondaryName?: string;
   docType?: string;
+  subject?: string;
   description?: string;
   issueDate?: string;
   expiryDate?: string;
-  tag?: string;
+  tags?: string[];
   state?: 'current' | 'archived';
   fields?: Record<string, string>;
 }
@@ -98,6 +106,13 @@ export const deleteFile = (id: string, fileId: string) =>
 export const getLink = (id: string, fileId: string, inline: boolean) =>
   request<{ url: string }>(`${DOCUMENTS}/${id}/files/${fileId}/download${inline ? '?inline=true' : ''}`)
     .then((r) => r.url);
+
+const SUBJECTS = '/api/papers/subjects';
+interface SubjectList { subjects: Subject[] }
+export const listSubjects = () => request<SubjectList>(SUBJECTS).then((r) => r.subjects);
+/** Rename a subject, merge it into the one with that name, or remove it with an empty name. */
+export const changeSubject = (name: string, newName: string) =>
+  request<SubjectList>(SUBJECTS, json('PATCH', { name, newName })).then((r) => r.subjects);
 
 type Progress = (percent: number) => void;
 

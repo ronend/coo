@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { go, withParams } from '../url';
 import {
   correctDocument, deleteDocument, deleteFile, getDocument, getLink, isWaiting, labelFile, readAgain,
@@ -6,6 +6,7 @@ import {
 } from './api';
 import { Editable } from './Editable';
 import { day, masked, statusText } from './format';
+import { LockContext, useUnlocked } from './lock';
 import { Properties } from './Properties';
 import { Upload } from './Upload';
 import { Viewer } from './Viewer';
@@ -17,6 +18,9 @@ export function DocumentView({ id }: { id: string }) {
   const [document, setDocument] = useState<DocumentDetails>();
   const [error, setError] = useState('');
   const [adding, setAdding] = useState(false);
+  const [unlocked, setUnlocked] = useState(false);
+  const lock = useMemo(() => ({ unlocked, unsaved: new Set<string>() }), [unlocked]);
+  const mayDiscard = () => lock.unsaved.size === 0 || window.confirm('Discard the changes you haven’t saved?');
   const [version, setVersion] = useState(0); // goes up when there is news to wait for
 
   useEffect(() => {
@@ -59,7 +63,7 @@ export function DocumentView({ id }: { id: string }) {
   }
   const save = async (changes: Changes) => setDocument(await correctDocument(id, changes));
 
-  const backButton = <button className="small" onClick={back}>← Documents</button>;
+  const backButton = <button className="small" onClick={() => mayDiscard() && back()}>← Documents</button>;
   if (!document) {
     return (
       <>
@@ -83,61 +87,70 @@ export function DocumentView({ id }: { id: string }) {
   );
 
   return (
-    <article>
-      <div className="bar">
-        {backButton}
-        <div className="actions">
-          <button disabled={status === 'uploading' || files.length >= MAX_FILES} onClick={() => setAdding(true)}>
-            Add files
-          </button>
-          <button className="danger" onClick={remove}>Delete</button>
+    <LockContext value={lock}>
+      <article>
+        <div className="bar">
+          {backButton}
+          <div className="actions">
+            {unlocked && (
+              <>
+                <button disabled={status === 'uploading' || files.length >= MAX_FILES} onClick={() => setAdding(true)}>
+                  Add files
+                </button>
+                <button className="danger" onClick={remove}>Delete</button>
+              </>
+            )}
+            <button className={unlocked ? 'primary' : undefined} onClick={() => mayDiscard() && setUnlocked(!unlocked)}>
+              {unlocked ? 'Lock' : 'Unlock'}
+            </button>
+          </div>
         </div>
-      </div>
-      {error && <p role="alert" className="bad">{error}</p>}
+        {error && <p role="alert" className="bad">{error}</p>}
 
-      <Editable label="title" value={document.name} required maxLength={200} onSave={(name) => save({ name })}>
-        {(edit) => <div className="line"><h2>{document.name}</h2>{edit}</div>}
-      </Editable>
-      {hasDetails && (
-        <Editable
-          label="second name" value={document.secondaryName ?? ''} maxLength={200}
-          onSave={(secondaryName) => save({ secondaryName })}
-        >
-          {(edit) => <div className="line muted"><span>{document.secondaryName || 'No second name'}</span>{edit}</div>}
+        <Editable label="Title" value={document.name} required maxLength={200} onSave={(name) => save({ name })}>
+          <h2>{document.name}</h2>
         </Editable>
-      )}
-      <p className="muted">
-        Added {day(document.createdAt)}{files.length > 1 && ` · ${files.length} files`}
-      </p>
-      <Properties document={document} onSave={save} />
+        {hasDetails && (
+          <Editable
+            label="Second name" value={document.secondaryName ?? ''} maxLength={200} placeholder="Second name"
+            onSave={(secondaryName) => save({ secondaryName })}
+          >
+            {document.secondaryName && <p className="muted second-name">{document.secondaryName}</p>}
+          </Editable>
+        )}
+        <p className="muted">
+          Added {day(document.createdAt)}{files.length > 1 && ` · ${files.length} files`}
+        </p>
+        <Properties document={document} onSave={save} />
 
-      {status !== 'ready' && (
-        <div className="line">
-          <p role="status">{[statusText(document), document.error].filter(Boolean).join('. ')}</p>
-          {status === 'failed' && <button className="small" onClick={retry}>Try again</button>}
-        </div>
-      )}
-      {hasDetails && extraction && extraction.pages > extraction.pagesRead && (
-        <p className="muted">Only the first {extraction.pagesRead} of {extraction.pages} pages were read.</p>
-      )}
-      {hasDetails ? (
-        <div className="columns">
-          <section aria-label="Details">
-            <Values fields={document.fields} onSave={(key, value) => save({ fields: { [key]: value } })} />
-          </section>
-          {previews}
-        </div>
-      ) : (
-        // Not read, or not yet: the document itself is what there is to see.
-        previews
-      )}
-      {adding && (
-        <Upload
-          documentId={id} room={MAX_FILES - files.length}
-          onClose={() => setAdding(false)} onDone={() => setVersion(version + 1)}
-        />
-      )}
-    </article>
+        {status !== 'ready' && (
+          <div className="line">
+            <p role="status">{[statusText(document), document.error].filter(Boolean).join('. ')}</p>
+            {status === 'failed' && <button className="small" onClick={retry}>Try again</button>}
+          </div>
+        )}
+        {hasDetails && extraction && extraction.pages > extraction.pagesRead && (
+          <p className="muted">Only the first {extraction.pagesRead} of {extraction.pages} pages were read.</p>
+        )}
+        {hasDetails ? (
+          <div className="columns">
+            <section aria-label="Details">
+              <Values fields={document.fields} onSave={(key, value) => save({ fields: { [key]: value } })} />
+            </section>
+            {previews}
+          </div>
+        ) : (
+          // Not read, or not yet: the document itself is what there is to see.
+          previews
+        )}
+        {adding && (
+          <Upload
+            documentId={id} room={MAX_FILES - files.length}
+            onClose={() => setAdding(false)} onDone={() => setVersion(version + 1)}
+          />
+        )}
+      </article>
+    </LockContext>
   );
 }
 
@@ -160,6 +173,12 @@ function Values({ fields, onSave }: { fields: Field[]; onSave: (key: string, val
 }
 
 function Value({ field, onSave }: { field: Field; onSave: (value: string) => Promise<void> }) {
+  const unlocked = useUnlocked();
+  const [error, setError] = useState('');
+  const attempt = (action: () => Promise<void>) => {
+    setError('');
+    action().catch((e: Error) => setError(e.message));
+  };
   const [visible, setVisible] = useState(false);
   const [copied, setCopied] = useState('');
 
@@ -177,25 +196,28 @@ function Value({ field, onSave }: { field: Field; onSave: (value: string) => Pro
         {field.check && <span className="tag warn">Check this</span>}
         {field.edited && <span className="tag">Edited</span>}
       </div>
-      <Editable
-        label={field.label} value={field.value} onSave={onSave}
-        placeholder={field.type === 'date' ? 'YYYY-MM-DD' : 'Leave empty to remove'}
-      >
-        {(edit) => (
-          <div className="line">
+      <div className="line">
+        {field.sensitive && !visible ? <span className="value">{text}</span> : (
+          <Editable
+            label={field.label} value={field.value} onSave={onSave} type={field.type === 'date' ? 'date' : 'text'}
+            placeholder="Leave empty to remove"
+          >
             <span className="value">{text}</span>
-            {field.sensitive && (
-              <button className="small" aria-label={`${visible ? 'Hide' : 'Show'} ${field.label}`} onClick={() => setVisible(!visible)}>
-                {visible ? 'Hide' : 'Show'}
-              </button>
-            )}
-            {edit}
-            <button className="small" aria-label={copied ? undefined : `Copy ${field.label}`} aria-live="polite" onClick={copy}>
-              {copied || 'Copy'}
-            </button>
-          </div>
+          </Editable>
         )}
-      </Editable>
+        {unlocked && field.check && (
+          <button className="small" aria-label={`${field.label} is right`} onClick={() => attempt(() => onSave(field.value))}>It’s right</button>
+        )}
+        {field.sensitive && (
+          <button className="small" aria-label={`${visible ? 'Hide' : 'Show'} ${field.label}`} onClick={() => setVisible(!visible)}>
+            {visible ? 'Hide' : 'Show'}
+          </button>
+        )}
+        <button className="small" aria-label={copied ? undefined : `Copy ${field.label}`} aria-live="polite" onClick={copy}>
+          {copied || 'Copy'}
+        </button>
+      </div>
+      {error && <p role="alert" className="bad">{error}</p>}
     </li>
   );
 }
@@ -210,6 +232,7 @@ interface FileProps {
 function FileView({ document, file, index, onChange }: FileProps) {
   const [url, setUrl] = useState('');
   const [error, setError] = useState('');
+  const unlocked = useUnlocked();
   const [viewing, setViewing] = useState(''); // the link, while the file fills the screen
   const { documentId } = document;
   const pdf = file.contentType === 'application/pdf';
@@ -255,10 +278,10 @@ function FileView({ document, file, index, onChange }: FileProps) {
   return (
     <section aria-label={title || 'Document'} className="preview">
       <Editable
-        label={`label of ${about}`} value={file.label} maxLength={50} placeholder="Label, such as front"
+        label={`Label of ${about}`} value={file.label} maxLength={50} placeholder="Label, such as front"
         onSave={async (label) => onChange(await labelFile(documentId, fileId, label))}
       >
-        {(edit) => (several || file.label ? <div className="line"><h3>{title}</h3>{edit}</div> : null)}
+        {title && <h3>{title}</h3>}
       </Editable>
       {!arrived && <p className="muted">Uploading…</p>}
       {url && (
@@ -282,7 +305,7 @@ function FileView({ document, file, index, onChange }: FileProps) {
           <button className="small" aria-label={`Open ${about} in a new tab`} onClick={() => attempt(open)}>
             Open in a new tab
           </button>
-          {several && document.status !== 'uploading' && (
+          {unlocked && several && document.status !== 'uploading' && (
             <button className="small danger" aria-label={`Remove ${about}`} onClick={() => attempt(remove)}>Remove</button>
           )}
         </div>
