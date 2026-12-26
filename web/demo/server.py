@@ -124,7 +124,7 @@ def samples():
         field("locker", "Locker code", "4411-2098", sensitive=True, edited=True, page=None),
     ], docType="passport", subject="Alex Doe", secondaryName="US passport, Alex Doe, expires Dec 2030",
         description="United States passport issued to Alex Doe.", issueDate="2020-12-01", expiryDate="2030-12-01",
-        tags=["travel", "ID"], marked={"fields.document_number", "expiryDate", "fields.person_name"}, created="2026-12-23")
+        tags=["travel", "ID"], marked={"fields.document_number", "expiryDate", "fields.person_name"}, documentMarked=True, created="2026-12-23")
     sample("Driver license", [("front", png, picture("DRIVER LICENSE", "#5b7f6b")), ("back", png, picture("BACK", "#6b7f8b"))], [
         field("document_number", "License number", "SV998120", sensitive=True), field("state", "State", "Ohio", edited=True),
     ], docType="driver_license", subject="Alex Doe", secondaryName="Ohio driver license, Alex Doe",

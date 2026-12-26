@@ -98,14 +98,16 @@ class Changes(BaseModel):
     fields: dict[str, Value] = None
 
 
-class AddedTags(BaseModel):
-    """Tags to add to several documents."""
+class BulkChanges(BaseModel):
+    """Changes to several documents."""
 
     model_config = ConfigDict(extra="forbid")
 
     documentIds: list[Annotated[str, StringConstraints(min_length=1, max_length=100)]] = Field(
         min_length=1, max_length=MAX_DOCUMENTS_AT_ONCE)
-    addTags: Annotated[list[Tag], Field(min_length=1, max_length=MAX_TAGS), AfterValidator(once)]
+    addTags: Annotated[list[Tag], Field(min_length=1, max_length=MAX_TAGS), AfterValidator(once)] = None
+    state: Literal["current", "archived"] = None
+    documentMarked: bool = None
 
 
 class Mark(BaseModel):

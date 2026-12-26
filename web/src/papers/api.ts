@@ -38,6 +38,8 @@ export interface PaperDocument {
   expiryDate: string;
   tags: string[];
   state: 'current' | 'archived';
+  /** Shown first on its subject's page. Never true for an archived document. */
+  documentMarked: boolean;
   /** What is on the document's card: names of properties, and "fields.<key>" for extracted fields. */
   marked: string[];
   /** How much was read; null if the document never was. */
@@ -91,6 +93,13 @@ export interface Changes {
   fields?: Record<string, string>;
 }
 
+export interface BulkChanges {
+  /** Added to the tags each document has. */
+  addTags?: string[];
+  state?: 'current' | 'archived';
+  documentMarked?: boolean;
+}
+
 const DOCUMENTS = '/api/papers/documents';
 const json = (method: string, body: unknown): RequestInit => ({
   method,
@@ -108,11 +117,11 @@ export const listDocuments = (query: URLSearchParams) => request<DocumentList>(`
 export const getDocument = (id: string) => request<DocumentDetails>(`${DOCUMENTS}/${id}`);
 export const correctDocument = (id: string, changes: Changes) =>
   request<DocumentDetails>(`${DOCUMENTS}/${id}`, json('PATCH', changes));
-/** Add tags to documents, which keep the ones they have. It can be repeated if it stops halfway. */
-export async function addTags(ids: string[], tags: string[]) {
+/** Change several documents. It can be repeated if it stops halfway. */
+export async function changeDocuments(ids: string[], changes: BulkChanges) {
   const most = 500; // that the API takes at once
   for (let i = 0; i < ids.length; i += most) {
-    await request<void>(DOCUMENTS, json('PATCH', { documentIds: ids.slice(i, i + most), addTags: tags }));
+    await request<void>(DOCUMENTS, json('PATCH', { documentIds: ids.slice(i, i + most), ...changes }));
   }
 }
 export const addField = (id: string, field: NewField) =>

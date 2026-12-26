@@ -1,7 +1,7 @@
 import { useEffect, useState, type MouseEvent } from 'react';
 import { go, useParams, withParams } from '../url';
 import { isWaiting, listDocuments, readAgain, type DocumentList as Result, type PaperDocument } from './api';
-import { BulkTags } from './BulkTags';
+import { BulkActions } from './BulkActions';
 import { day, statusText, words } from './format';
 
 const OPERATORS = { contains: 'contains', eq: 'is', lt: 'is before / under', gt: 'is after / over' };
@@ -54,7 +54,7 @@ export function DocumentList({ version, onUpload }: { version: number; onUpload:
   }
 
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
-  const [tagging, setTagging] = useState(false);
+  const [changing, setChanging] = useState(false);
   function pick(id: string, on: boolean) {
     const next = new Set(picked);
     if (on) next.add(id);
@@ -128,15 +128,15 @@ export function DocumentList({ version, onUpload }: { version: number; onUpload:
         <Skeleton />
       ) : result.documents.length > 0 ? (
         <>
-          <BulkTags
-            documents={result.documents} picked={picked} known={result.filters.tags} busy={tagging}
-            onBusy={setTagging} onPick={setPicked} onDone={() => setAttempt((a) => a + 1)}
+          <BulkActions
+            documents={result.documents} picked={picked} known={result.filters.tags} busy={changing}
+            onBusy={setChanging} onPick={setPicked} onDone={() => setAttempt((a) => a + 1)}
           />
           <ul className="files">
             {result.documents.map((d) => (
               <Row
                 key={d.documentId} document={d} onRetry={retry}
-                picked={picked.has(d.documentId)} disabled={tagging} onPick={(on) => pick(d.documentId, on)}
+                picked={picked.has(d.documentId)} disabled={changing} onPick={(on) => pick(d.documentId, on)}
               />
             ))}
           </ul>
@@ -188,6 +188,7 @@ function Row({ document, onRetry, picked, disabled, onPick }: RowProps) {
         <span className="muted second">
           {[
             document.state === 'archived' && 'Archived',
+            document.documentMarked && 'Marked',
             document.subject,
             document.secondaryName,
             document.tags.join(', '),

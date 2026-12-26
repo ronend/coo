@@ -1,5 +1,5 @@
 import { useEffect, useState, type MouseEvent } from 'react';
-import { go, withParams } from '../url';
+import { go, useParams, withParams } from '../url';
 import { listCards, type DocumentDetails } from './api';
 import { day, masked, words } from './format';
 import { CopyButton } from './Icons';
@@ -32,7 +32,7 @@ function marked(document: DocumentDetails): Item[] {
   ].filter((item) => item.value);
 }
 
-/** One subject, with the card of each of its documents. */
+/** One subject, with the cards of its marked documents, and of the others if asked. */
 export function SubjectPage({ name }: { name: string }) {
   const [documents, setDocuments] = useState<DocumentDetails[]>();
   const [error, setError] = useState('');
@@ -41,7 +41,17 @@ export function SubjectPage({ name }: { name: string }) {
     listCards(name).then(setDocuments, (e: Error) => setError(e.message));
   }, [name]);
 
-  const archived = (d: DocumentDetails) => Number(d.state === 'archived');
+  const params = useParams();
+  const all = documents ?? [];
+  const current = all.filter((d) => d.state !== 'archived');
+  const others = [
+    { param: 'unmarked', label: 'Not marked', found: current.filter((d) => !d.documentMarked) },
+    { param: 'archived', label: 'Archived', found: all.filter((d) => d.state === 'archived') },
+  ].filter(({ found }) => found.length > 0);
+  const shown = [
+    ...current.filter((d) => d.documentMarked),
+    ...others.flatMap(({ param, found }) => (params.has(param) ? found : [])),
+  ];
   return (
     <>
       <div className="bar"><button className="small" onClick={() => go('/?page=subjects')}>← Subjects</button></div>
@@ -50,9 +60,21 @@ export function SubjectPage({ name }: { name: string }) {
         : !documents ? <div role="status" aria-label="Loading cards" className="skeleton page"><span /><span /></div>
         : documents.length === 0 ? <p className="notice">No document has this subject.</p>
         : (
-          <ul className="cards">
-            {[...documents].sort((a, b) => archived(a) - archived(b)).map((d) => <Card key={d.documentId} document={d} />)}
-          </ul>
+          <>
+            {others.length > 0 && (
+              <div className="show" role="group" aria-label="Also show">
+                {others.map(({ param, label, found }) => (
+                  <label key={param} className="check">
+                    <input type="checkbox" checked={params.has(param)} onChange={(e) => go(withParams({ [param]: e.target.checked ? '1' : '' }), true)} />
+                    {label} ({found.length})
+                  </label>
+                ))}
+              </div>
+            )}
+            {shown.length > 0
+              ? <ul className="cards">{shown.map((d) => <Card key={d.documentId} document={d} />)}</ul>
+              : <p className="notice">No marked documents. Select some in the documents list and press Mark to show them here.</p>}
+          </>
         )}
     </>
   );
@@ -69,10 +91,10 @@ function Card({ document }: { document: DocumentDetails }) {
   return (
     <li>
       <h3><a href={url} onClick={open}>{document.name}</a></h3>
-      {document.state === 'archived' && <p className="muted">Archived</p>}
+      {!document.documentMarked && <p className="muted">{document.state === 'archived' ? 'Archived' : 'Not marked'}</p>}
       {items.length > 0
         ? <dl>{items.map((item, index) => <Row key={index} {...item} />)}</dl>
-        : <p className="muted">Nothing marked. Open the document, unlock it and press the star beside a value.</p>}
+        : <p className="muted">No values on this card yet. Open the document, unlock it and press the star beside a value.</p>}
     </li>
   );
 }

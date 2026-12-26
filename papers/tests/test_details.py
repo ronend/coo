@@ -229,6 +229,51 @@ def test_tagging_an_older_document_keeps_its_single_tag(call, add):
     assert tags_of(call, document_id) == ["car", "ID"]
 
 
+def test_archiving_removes_the_mark(call, add):
+    def look(document_id):
+        document = call("GET", f"/documents/{document_id}")[1]
+        return document["state"], document["documentMarked"]
+
+    first, second = add(), add(status="processing")
+    ids = {"documentIds": [first, second]}
+    assert call("PATCH", "/documents", ids | {"documentMarked": True}) == (204, None)
+    assert look(first) == look(second) == ("current", True)
+    assert call("PATCH", f"/documents/{first}", {"state": "archived"})[1]["documentMarked"] is False
+    assert call("PATCH", "/documents", ids | {"state": "archived"}) == (204, None)
+    assert look(first) == look(second) == ("archived", False)
+    call("PATCH", "/documents", ids | {"state": "current"})
+    assert look(first) == look(second) == ("current", False)  # the mark doesn't come back
+    call("PATCH", "/documents", ids | {"documentMarked": True})
+    call("PATCH", "/documents", {"documentIds": [first], "documentMarked": False})
+    assert (look(first), look(second)) == (("current", False), ("current", True))
+
+
+def test_archived_documents_cant_be_marked(call, add):
+    current, archived = add(), add(state="archived")
+    for body in (
+        {"documentIds": [current, archived], "documentMarked": True, "addTags": ["car"]},
+        {"documentIds": [current], "documentMarked": True, "state": "archived"},
+    ):
+        status, answer = call("PATCH", "/documents", body)
+        assert (status, answer["error"]["code"]) == (409, "archived")
+    document = call("GET", f"/documents/{current}")[1]
+    assert (document["documentMarked"], document["state"], document["tags"]) == (False, "current", [])
+
+
+def test_marking_skips_documents_archived_or_deleted_meanwhile(call, add):
+    archived, deleted, older = add(), add(), add()
+    item = store.table.get_item(Key={"userId": "alex", "fileId": older})["Item"]
+    del item["state"], item["documentMarked"]  # stored before these existed
+    store.table.put_item(Item=item)
+    stale = store.list_documents("alex")
+    call("PATCH", f"/documents/{archived}", {"state": "archived"})
+    call("DELETE", f"/documents/{deleted}")
+    store.mark_documents(stale, True)
+    assert call("GET", f"/documents/{archived}")[1]["documentMarked"] is False
+    assert call("GET", f"/documents/{deleted}")[0] == 404
+    assert call("GET", f"/documents/{older}")[1]["documentMarked"] is True
+
+
 def test_the_single_tag_of_an_older_document_is_kept(call, add):
     document_id = add()
     item = store.table.get_item(Key={"userId": "alex", "fileId": document_id})["Item"]

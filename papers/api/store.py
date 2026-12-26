@@ -80,6 +80,7 @@ def _add_properties(document: dict) -> None:
     tag = document.pop("tag", "")  # there was one at first
     document.setdefault("tags", [tag] if tag else [])
     document.setdefault("state", "current")
+    document.setdefault("documentMarked", False)
     # The two dates used to be among the fields.
     fields = document["storedFields"] = document["fields"]
     for name, key in DATES.items():
@@ -185,6 +186,7 @@ def create_document(user_id: str, name: str, files: list[dict], read_with_ai: bo
         "expiryDate": "",
         "tags": [],
         "state": "current",
+        "documentMarked": False,
         "fields": list(fields),
         "extraction": None,
         "files": _new_files(files, 0),
@@ -223,6 +225,8 @@ def save_changes(before: dict, changes: dict) -> dict:
         if before["fields"] != before["storedFields"]:
             # An older document, with its dates only among the fields being replaced.
             changes = {name: before[name] for name in DATES} | changes
+    if changes.get("state") == "archived":
+        changes = changes | {"documentMarked": False}
     if corrected:
         changes = changes | {"corrected": sorted(corrected | set(before.get("corrected", [])))}
     return _update(
@@ -260,6 +264,29 @@ def add_tags(documents: list[dict], new: list[str]) -> None:
             except Conflict:
                 # Its tags changed, so add to the new ones. If it was deleted, there is nothing to do.
                 document = get_document(document["userId"], document["documentId"])
+
+
+def set_state(documents: list[dict], state: str) -> None:
+    """Archive documents, or make them current. It can be run again if it stops halfway."""
+    for document in documents:
+        if document["state"] != state:
+            try:
+                save_changes(document, {"state": state})
+            except Conflict:
+                pass  # deleted in the meantime
+
+
+def mark_documents(documents: list[dict], marked: bool) -> None:
+    """Mark documents, or remove their marks. It can be run again if it stops halfway."""
+    allowed = Attr("fileId").exists()
+    if marked:
+        allowed &= Attr("state").ne("archived")
+    for document in documents:
+        if document["documentMarked"] != marked:
+            try:
+                _update(document, "SET #marked = :marked", allowed, {"#marked": "documentMarked"}, {":marked": marked})
+            except Conflict:
+                pass  # deleted or archived in the meantime
 
 
 def rename_subject(documents: list[dict], name: str, new_name: str) -> None:

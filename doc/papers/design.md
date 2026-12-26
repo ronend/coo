@@ -80,6 +80,7 @@ One table: partition key `userId` (the Cognito `sub`), sort key `fileId` (random
   "tags": ["car", "home"],                      // up to 10, free text, given by the user
   "marked": ["fields.document_number", "issueDate"],   // a set: what is on the document's card
   "state": "current",                           // current | archived; "Status" in the UI
+  "documentMarked": true,                       // on its subject's page; always false when archived
   "fields": [
     { "key": "document_number", "label": "License number", "value": "…", "type": "text", "sensitive": true,  "page": 1, "check": false, "edited": false },
     { "key": "date_of_birth",   "label": "DOB",            "value": "1988-05-17", "type": "date", "sensitive": false, "page": 1, "check": false, "edited": true }
@@ -93,6 +94,8 @@ Every document has the properties `name`, `subject`, `description`, `docType`, `
 Subjects have no table of their own. A subject is the text in `subject`, and exists as long as a document has it. The API keeps one spelling: a name that differs only in case from a known subject is saved as the known one.
 
 **Card.** A document's card has its name and the values the user marked. `marked` holds names of properties, and `fields.<key>` for extracted fields. It is kept apart from the values, so reading the document again keeps the marks. A mark whose value is empty or gone is ignored.
+
+**Marked documents.** `documentMarked` is about the whole document, apart from the values in `marked`. The page of a subject shows its marked documents. Archiving a document removes its mark, an archived one can't be marked, and making it current again doesn't bring the mark back. Documents start without it.
 
 A document has 1 to 10 files. They are a map, so two files arriving at once can't overwrite each other.
 
@@ -112,7 +115,7 @@ JSON under `/api/papers`; the routes below leave that prefix out. The API receiv
 | --- | --- |
 | `POST /documents` | Start a document. Body `{name, files: [{fileName, contentType, size, label}], readWithAi, fields: […]}`, where only `files` is required; returns `{document, uploads: [{fileId, url, fields}]}`. An empty `name` comes from the first file's name |
 | `GET /documents` | List and filter. With `cards=true`, each document also has its marked fields |
-| `PATCH /documents` | Add tags to several documents, up to 500 at once. Body `{documentIds, addTags}`. They keep the tags they have. Nothing changes if one isn't found, or would have more than 10 tags |
+| `PATCH /documents` | Change several documents, up to 500 at once. Body `{documentIds}` with any of `addTags`, `state` and `documentMarked`. They keep the tags they have. Nothing changes if one isn't found, would have more than 10 tags, or is archived and would be marked |
 | `GET /documents/{id}` | All metadata, including extracted fields |
 | `PATCH /documents/{id}` | Change properties at any time, or correct fields unless the document is being read. Body has any of `name`, `secondaryName`, `subject`, `docType`, `description`, `issueDate`, `expiryDate`, `tags`, `state`, and `fields: {"<key>": "<new value>"}`. An empty value removes the field. `tags` replaces the whole list |
 | `PATCH /documents/{id}/marks` | Put a value on the card or take it off. Body `{item, marked}`, where `item` is written as in `marked` |

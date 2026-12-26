@@ -184,6 +184,8 @@ input::placeholder { color: var(--muted); }
 .files .side { font-size: 14px; text-align: right; }
 
 .bulk { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; min-height: 48px; border-bottom: 1px solid var(--hairline); }
+.bulk .edit { flex: 1 1 280px; }
+.bulk .actions { margin: 4px 0; }
 .bulk p { margin: 0 0 8px 12px; }
 .pick { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 4px 0 12px; cursor: pointer; }
 
@@ -313,6 +315,8 @@ article h2 { margin-bottom: 4px; }
 .subjects .link { flex-shrink: 1; text-align: left; overflow-wrap: anywhere; }
 .subjects .count { flex: 1; font-size: 14px; }
 
+.show { display: flex; flex-wrap: wrap; gap: 0 20px; margin-top: 12px; }
+.show .check { display: flex; align-items: center; gap: 10px; min-height: 44px; }
 .cards { display: grid; gap: 16px; margin: 20px 0; padding: 0; list-style: none; }
 @media (min-width: 700px) { .cards { grid-template-columns: 1fr 1fr; align-items: start; } }
 .cards > li { min-width: 0; padding: 20px; border-radius: 16px; }

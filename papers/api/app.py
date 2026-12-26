@@ -15,7 +15,7 @@ import filters
 import store
 from models import (
     ALWAYS_SENSITIVE, MARKABLE, MAX_FIELDS, MAX_FILE_BYTES, MAX_FILES_PER_DOCUMENT, MAX_FILES_PER_USER, MAX_TAGS,
-    AddedFields, AddedTags, Changes, FileChanges, Mark, NewDocument, NewField, NewFile, NewFiles, SubjectChange, is_date, once,
+    AddedFields, BulkChanges, Changes, FileChanges, Mark, NewDocument, NewField, NewFile, NewFiles, SubjectChange, is_date, once,
 )
 
 
@@ -158,16 +158,23 @@ def list_documents(user: User, q: str = "", filter: Annotated[list[str], Query()
 
 
 @router.patch("/documents", status_code=204)
-def tag_documents(body: AddedTags, user: User):
-    """Add tags to several documents. They keep the tags they have."""
-    wanted = set(body.documentIds)
+def change_documents(body: BulkChanges, user: User):
+    """Add tags to several documents, archive them, or mark them."""
+    wanted, new_tags = set(body.documentIds), body.addTags or []
     documents = [d for d in store.list_documents(user) if d["documentId"] in wanted]
     if len(documents) < len(wanted):
         raise ApiError(404, "not_found", "Document not found.")
     for document in documents:
-        if len(once(document["tags"] + body.addTags)) > MAX_TAGS:
+        if new_tags and len(once(document["tags"] + new_tags)) > MAX_TAGS:
             raise ApiError(409, "too_many_tags", f"“{document['name']}” would have more than {MAX_TAGS} tags.")
-    store.add_tags(documents, body.addTags)
+        if body.documentMarked and (body.state or document["state"]) == "archived":
+            raise ApiError(409, "archived", f"“{document['name']}” is archived, so it can't be marked.")
+    if new_tags:
+        store.add_tags(documents, new_tags)
+    if body.state:
+        store.set_state(documents, body.state)
+    if body.documentMarked is not None:
+        store.mark_documents(documents, body.documentMarked)
     return Response(status_code=204)
 
 

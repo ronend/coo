@@ -60,7 +60,7 @@ Car insurance                                        Reading…
 - Each row is one document. It shows the name, the number of files if there are several, the second name, subject, tags and expiry date in muted text, type, date and reading status ("Reading…", or "No details" with "Try again").
 - Every document is listed and opens with its preview, even if AI hasn't read it or couldn't. Its page then shows the reason and the document, without a values panel.
 - The list shows current documents. The Status filter shows archived ones, or both.
-- Each row has a checkbox, and "Select all" above the list selects every document shown. With any selected, a box there adds tags to all of them, separated by commas. The documents keep the tags they have. Documents that a filter hides are never tagged.
+- Each row has a checkbox, and "Select all" above the list selects every document shown. With any selected, that line offers a box that adds tags, separated by commas, and the buttons Mark and Archive. Documents keep the tags they have. When all the selected ones are marked, the button is Unmark; when all are archived, it is Make current. Mark is off while an archived one is selected. Documents that a filter hides are never changed.
 - Filters are kept in the URL.
 
 **Document**
@@ -92,7 +92,7 @@ Car insurance                                        Reading…
 
 **Subjects** (`?page=subjects`). A list of every subject with its number of documents. The name opens the subject's page. Rename changes it on all of them, and asks first if the new name is another subject, because that merges the two. Remove asks first, and keeps the documents. A new subject is made by typing it on a document.
 
-**Subject** (`?page=subject&subject=<name>`). The cards of all the subject's documents, archived ones last. A card shows the document's name, which opens it, and its marked values, each with a copy icon. Hidden values need Show here too. The subject on a locked document links to this page.
+**Subject** (`?page=subject&subject=<name>`). The cards of the subject's marked documents. Two checkboxes, kept in the URL, add the ones that aren't marked and the archived ones, in that order; each shows its count, and is left out when there are none. A card shows the document's name, which opens it, and its marked values, each with a copy icon. Hidden values need Show here too. The subject on a locked document links to this page.
 
 **Style.** Modeled on wiz.io: bright blue `#0254ec` on white, pale blue buttons, pink tags and thin pink lines, pill-shaped buttons and boxes, and rounded cards and dialogs with an outline that goes from blue to pink. Titles have no background. The dark theme follows Wiz's console instead: near-black, gray buttons and lines, a softer blue and purple tags. The colors are at the top of `styles.css`, each with a light and a dark value; text keeps a contrast of at least 4.5. Titles use Poppins and the rest DM Sans. Both are free (OFL) and served from the site itself, because the content policy allows no other address. Buttons at least 44 px on touch screens, full keyboard use, and every status shown as a word.
 
@@ -127,7 +127,7 @@ The sign-in return address is the page's own address (`window.location.origin`),
 ```
 web/
 ├── src/          App.tsx  SignIn.tsx  auth.ts  http.ts  url.ts  styles.css
-├── src/papers/   DocumentList.tsx  BulkTags.tsx  DocumentView.tsx  Upload.tsx  Editable.tsx  Properties.tsx  Subjects.tsx  SubjectPage.tsx  AddField.tsx  Icons.tsx  Viewer.tsx  api.ts  format.ts  lock.ts
+├── src/papers/   DocumentList.tsx  BulkActions.tsx  DocumentView.tsx  Upload.tsx  Editable.tsx  Properties.tsx  Subjects.tsx  SubjectPage.tsx  AddField.tsx  Icons.tsx  Viewer.tsx  api.ts  format.ts  lock.ts
 └── iac/          template.yaml  samconfig.toml
 ```
 
