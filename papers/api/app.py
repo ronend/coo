@@ -1,6 +1,7 @@
 """The papers API. API Gateway has already checked the token."""
 
 import json
+import re
 import time
 from typing import Annotated
 
@@ -13,8 +14,8 @@ from starlette.exceptions import HTTPException
 import filters
 import store
 from models import (
-    MAX_FILE_BYTES, MAX_FILES_PER_DOCUMENT, MAX_FILES_PER_USER,
-    MARKABLE, Changes, FileChanges, Mark, NewDocument, NewFile, NewFiles, SubjectChange, is_date,
+    ALWAYS_SENSITIVE, MARKABLE, MAX_FIELDS, MAX_FILE_BYTES, MAX_FILES_PER_DOCUMENT, MAX_FILES_PER_USER,
+    AddedFields, Changes, FileChanges, Mark, NewDocument, NewField, NewFile, NewFiles, SubjectChange, is_date,
 )
 
 
@@ -99,7 +100,7 @@ def find_file(document: dict, file_id: str) -> dict:
 
 
 def public(document: dict) -> dict:
-    hidden = ("userId", "expiresAt", "processingAt", "readFiles", "readId", "retries", "corrected", "storedFields")
+    hidden = ("userId", "expiresAt", "processingAt", "readFiles", "readId", "retries", "corrected", "storedFields", "storedStatus", "readWithAi")
     files = [{k: v for k, v in f.items() if k not in ("addedAt", "position")} for f in document["files"]]
     return {k: v for k, v in document.items() if k not in hidden} | {"files": files}
 
@@ -130,7 +131,8 @@ def uploads(document: dict, file_ids: list[str]) -> dict:
 def create_document(body: NewDocument, user: User):
     check_files(user, body.files)
     name = body.name or body.files[0].fileName.rsplit(".", 1)[0][:200] or "Untitled"
-    document = store.create_document(user, name, [f.model_dump() for f in body.files])
+    fields = added([], body.fields)
+    document = store.create_document(user, name, [f.model_dump() for f in body.files], body.readWithAi, fields)
     return uploads(document, [f["fileId"] for f in document["files"]])
 
 
@@ -161,10 +163,8 @@ def get_document(document_id: str, user: User):
 def correct_document(document_id: str, body: Changes, user: User):
     document = find(user, document_id)
     changes = body.model_dump(exclude_unset=True)
-    # A document that was read before keeps its details if reading it again fails.
-    has_details = document["status"] == "ready" or (document["status"] == "failed" and document["extraction"])
-    if "fields" in changes and not has_details:
-        raise ApiError(409, "wrong_status", "Values can be corrected once the document has been read.")
+    if "fields" in changes:
+        check_not_being_read(document)
     for name, label in (("issueDate", "Issue date"), ("expiryDate", "Expiry date")):
         if changes.get(name) and not is_date(changes[name]):
             raise ApiError(400, "invalid_date", f"{label} must be a real date, as YYYY-MM-DD.")
@@ -183,6 +183,45 @@ def mark(document_id: str, body: Mark, user: User):
     if body.marked and body.item not in known:
         raise ApiError(400, "unknown_field", "Only existing values can be marked.")
     return public(store.mark(document, body.item, body.marked))
+
+
+@router.post("/documents/{document_id}/fields", status_code=201)
+def add_fields(document_id: str, body: AddedFields, user: User):
+    document = find(user, document_id)
+    check_not_being_read(document)
+    fields = document["fields"] + added(document["fields"], body.fields)
+    if len(fields) > MAX_FIELDS:
+        raise ApiError(409, "too_many_fields", f"A document can have up to {MAX_FIELDS} fields.")
+    return public(store.save_changes(document, {"fields": fields}))
+
+
+def check_not_being_read(document: dict) -> None:
+    # The result of the reading would replace the change.
+    if document["status"] == "processing":
+        raise ApiError(409, "wrong_status", "The document is being read. Try again when it's done.")
+
+
+def added(existing: list[dict], new: list[NewField]) -> list[dict]:
+    """New fields as they are stored. They count as edited, so reading with AI keeps them."""
+    used, result = {f["key"] for f in existing}, []
+    for field in new:
+        base = field.key or re.sub(r"\W+", "_", field.label).strip("_") or "value"
+        base = base.casefold()
+        if base in store.DATES.values():
+            raise ApiError(400, "invalid", f"{field.label}: use the document's own issue and expiry dates.")
+        if field.type == "date" and not is_date(field.value):
+            raise ApiError(400, "invalid_date", f"{field.label} must be a real date, as YYYY-MM-DD.")
+        key, number = base, 1
+        while key in used:
+            number += 1
+            key = f"{base}_{number}"
+        used.add(key)
+        result.append({
+            "key": key, "label": field.label, "value": field.value, "type": field.type,
+            "sensitive": field.sensitive or base in ALWAYS_SENSITIVE,
+            "page": None, "check": False, "edited": True,
+        })
+    return result
 
 
 def known_spelling(subject: str, documents: list[dict]) -> str:
@@ -216,8 +255,8 @@ def delete_document(document_id: str, user: User):
 @router.post("/documents/{document_id}/extract", status_code=202)
 def read_again(document_id: str, user: User):
     document = find(user, document_id)
-    if document["status"] != "failed":
-        raise ApiError(409, "wrong_status", "Only a document that couldn't be read can be tried again.")
+    if document["status"] != "failed" and not document["unread"]:
+        raise ApiError(409, "wrong_status", "There is nothing left to read in this document.")
     if document.get("retries", 0) >= store.MAX_RETRIES:
         raise ApiError(409, "too_many_tries", "This document couldn't be read. Try a clearer or smaller file.")
     return public(store.read_again(document))
@@ -229,7 +268,7 @@ def add_files(document_id: str, body: NewFiles, user: User):
     if len(document["files"]) + len(body.files) > MAX_FILES_PER_DOCUMENT:
         raise ApiError(409, "too_many_files", f"A document can have up to {MAX_FILES_PER_DOCUMENT} files.")
     check_files(user, body.files)
-    return uploads(*store.add_files(document, [f.model_dump() for f in body.files]))
+    return uploads(*store.add_files(document, [f.model_dump() for f in body.files], body.readWithAi))
 
 
 @router.patch("/documents/{document_id}/files/{file_id}")

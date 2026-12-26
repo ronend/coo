@@ -14,8 +14,8 @@ BACK = {"fileName": "IMG_2.jpg", "contentType": "image/jpeg", "size": 10, "label
 PDF = {"fileName": "scan.pdf", "contentType": "application/pdf", "size": 10}
 
 
-def create(call, *files, name="Driver license", user="alex"):
-    status, body = call("POST", "/documents", {"name": name, "files": list(files)}, user=user)
+def create(call, *files, name="Driver license", user="alex", read=True):
+    status, body = call("POST", "/documents", {"name": name, "files": list(files), "readWithAi": read}, user=user)
     assert status == 201
     return body["document"]["documentId"], [u["fileId"] for u in body["uploads"]]
 

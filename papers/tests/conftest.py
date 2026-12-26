@@ -113,7 +113,7 @@ def add():
 
     def save(user="alex", name="Alex passport", fields=(), **values):
         new = {"fileName": "scan.pdf", "contentType": "application/pdf", "size": 10, "label": ""}
-        document_id = store.create_document(user, name, [new])["documentId"]
+        document_id = store.create_document(user, name, [new], True)["documentId"]
         item = store.table.get_item(Key={"userId": user, "fileId": document_id})["Item"]
         item.pop("expiresAt")
         for file in item["files"].values():

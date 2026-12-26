@@ -50,7 +50,7 @@ coo UI ── /api/papers/* ── API Gateway (checks sign-in) → API Lambda �
 
 1. The UI calls `POST /api/papers/documents`. The API writes a record with status `uploading` and returns a presigned S3 POST for each file.
 2. The browser uploads straight to S3.
-3. Each S3 event starts the extract Lambda, which marks that file as arrived. When all of a document's files are here and they aren't the ones read last (`readFiles`), it sets the status to `processing` with a conditional write, so a repeated event does nothing. The API starts the same Lambda for "try again" and after a file is removed.
+3. Each S3 event starts the extract Lambda, which marks that file as arrived. When all of a document's files are here and they aren't the ones read last (`readFiles`), it sets the status to `processing` with a conditional write, so a repeated event does nothing. The API starts the same Lambda when the user asks for a reading, and after a file is removed from a document that was read. If the user didn't ask for a reading (`readWithAi` is false), it sets the status to `ready` and stops: nothing goes to the model.
 4. It checks the files, calls the model once for the whole document, saves the result and sets the status to `ready`, or to `failed` with a reason.
 5. The UI polls the API until the status is `ready` or `failed`.
 
@@ -98,7 +98,7 @@ A document has 1 to 10 files. They are a map, so two files arriving at once can'
 
 Each `key` is unique within a document; the extract Lambda adds `_2`, `_3` to repeats. `check` marks a value worth a second look (section 5). `edited` marks one the user corrected.
 
-Four more attributes are for the service only, and the API leaves them out: `readFiles` (the files read last), `readId` (the current reading, so a late result is dropped), `retries`, and `corrected` (the properties from AI that the user has changed).
+Five more attributes are for the service only, and the API leaves them out: `readFiles` (the files read last), `readId` (the current reading, so a late result is dropped), `retries`, `readWithAi` (what the user chose at the last upload; missing in older documents, which were all to be read), and `corrected` (the properties from AI that the user has changed).
 
 S3 key: `files/<userId>/<documentId>/<fileId>`. Documents stored before several files were possible have no `files`, and their one file is at `files/<userId>/<documentId>`; the API shows it as a file with the id `original`.
 
@@ -108,13 +108,14 @@ JSON under `/api/papers`; the routes below leave that prefix out. The API receiv
 
 | Route | Purpose |
 | --- | --- |
-| `POST /documents` | Start a document. Body `{name, files: [{fileName, contentType, size, label}]}`; returns `{document, uploads: [{fileId, url, fields}]}`. An empty `name` comes from the first file's name |
+| `POST /documents` | Start a document. Body `{name, files: [{fileName, contentType, size, label}], readWithAi, fields: […]}`, where only `files` is required; returns `{document, uploads: [{fileId, url, fields}]}`. An empty `name` comes from the first file's name |
 | `GET /documents` | List and filter. With `cards=true`, each document also has its marked fields |
 | `GET /documents/{id}` | All metadata, including extracted fields |
-| `PATCH /documents/{id}` | Change properties at any time, or correct fields once the document has been read. Body has any of `name`, `secondaryName`, `subject`, `docType`, `description`, `issueDate`, `expiryDate`, `tags`, `state`, and `fields: {"<key>": "<new value>"}`. An empty value removes the field. `tags` replaces the whole list |
+| `PATCH /documents/{id}` | Change properties at any time, or correct fields unless the document is being read. Body has any of `name`, `secondaryName`, `subject`, `docType`, `description`, `issueDate`, `expiryDate`, `tags`, `state`, and `fields: {"<key>": "<new value>"}`. An empty value removes the field. `tags` replaces the whole list |
 | `PATCH /documents/{id}/marks` | Put a value on the card or take it off. Body `{item, marked}`, where `item` is written as in `marked` |
 | `DELETE /documents/{id}` | Delete the document and all its files |
-| `POST /documents/{id}/extract` | Try extraction again; only when `failed`, at most 3 times |
+| `POST /documents/{id}/fields` | Add fields. Body `{fields: [{label, value, type, sensitive, key}]}`; returns the document |
+| `POST /documents/{id}/extract` | Read the document with AI; only when `failed` or `unread`, at most 3 times |
 | `POST /documents/{id}/files` | Add files. Body `{files: […]}`; returns the same as `POST /documents` |
 | `PATCH /documents/{id}/files/{fileId}` | Change a file's `label` |
 | `DELETE /documents/{id}/files/{fileId}` | Remove one file; a document keeps at least one |
@@ -124,7 +125,11 @@ JSON under `/api/papers`; the routes below leave that prefix out. The API receiv
 
 **File names.** Downloads are named after the document, not the uploaded file: `Driver license.jpg`, or `Driver license - front.jpg` when the file has a label. Without labels, several files are numbered. Renaming the document or a label changes the names of later downloads. The S3 keys are ids only.
 
-**Corrections.** `PATCH` changes only existing fields; it can't add new ones. A changed field gets `edited: true` and `check: false`. Dates must be real dates and `docType` must be on the list, or the API returns 400. The AI's original value isn't kept. Filters use the corrected values. Extraction runs again on a `ready` document only when its files change, and keeps every field marked `edited`, and every property the user changed, even while it was being read. If that reading fails, the earlier details stay. A field the user removed can come back.
+**Reading is a choice.** `POST /documents` and `POST /documents/{id}/files` take `readWithAi`, false if left out. Nothing is sent to the model without it. A reading always covers all of the document's files. `unread` in a document is true when it is `ready` but has files AI hasn't read; `extraction` is null if it never read any.
+
+**Fields from the user.** A field given at upload or added later needs a `label` and a `value`. `type` is text if left out, `sensitive` is false, and `key` is made from the label ("Locker code" becomes `locker_code`, with `_2` if it is taken). They are stored like extracted ones, with `page` null and `edited` true, so a reading keeps them. If AI finds a value with the same key, the user's stays. The issue and expiry dates are properties, so a field can't have their keys. A document has at most 200 fields, and none can be added or corrected while it is being read.
+
+**Corrections.** `PATCH` changes only existing fields. A changed field gets `edited: true` and `check: false`. Dates must be real dates and `docType` must be on the list, or the API returns 400. The AI's original value isn't kept. Filters use the corrected values. Extraction runs again on a `ready` document only when the user asks or its files change, and keeps every field marked `edited`, and every property the user changed, even while it was being read. If that reading fails, the earlier details stay. A field the user removed can come back.
 
 **Filtering**
 
@@ -304,7 +309,7 @@ Test with pytest and moto, with the model call faked; real calls only in the ste
 | Question | Decision |
 | --- | --- |
 | Do users share one library? | No. Each sees only their own files |
-| Can AI reading be skipped for a file? | No. Every file is read |
+| Can AI reading be skipped for a file? | Yes. A file is read only if the user asks, at upload or later |
 | Can wrong values be corrected? | Yes, through the API |
 | Which model? | Haiku 4.5 only |
 | Does papers have its own UI? | No. It is an API; one shared UI serves all services |

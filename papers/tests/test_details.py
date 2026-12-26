@@ -111,8 +111,8 @@ def test_any_document_can_be_renamed(call, add, status):
 @pytest.mark.parametrize("change", [
     {"fields": {}}, {"name": "x", "fields": {}},
 ])
-def test_values_need_a_document_that_was_read(call, add, change):
-    document_id = add(status="failed")
+def test_values_cant_change_while_being_read(call, add, change):
+    document_id = add(status="processing")
     assert call("PATCH", f"/documents/{document_id}", change)[0] == 409
     assert call("GET", f"/documents/{document_id}")[1]["name"] == "Alex passport"
 
@@ -290,3 +290,50 @@ def test_only_existing_values_can_be_marked(call, add, item):
 
 def test_another_users_document_cant_be_marked(call, add):
     assert call("PATCH", f"/documents/{add()}/marks", {"item": "tags", "marked": True}, user="sam")[0] == 404
+
+
+# --- Fields the user adds ---
+
+@pytest.mark.parametrize("status", ["uploading", "failed", "ready"])
+def test_add_fields(call, add, status):
+    document_id = add(status=status, fields=PASSPORT[2:])
+    status, body = call("POST", f"/documents/{document_id}/fields", {"fields": [
+        {"label": "Issuer", "value": "Second"}, {"label": "Locker code", "value": "4411", "sensitive": True},
+        {"label": "\u05de\u05e1\u05e4\u05e8 \u05ea\u05d9\u05e7", "value": "7"},
+        {"label": "Card no.", "key": "document_number", "value": "AB1"},
+        {"label": "Renewal", "value": "2030-01-02", "type": "date"}, {"label": "!", "value": "x"},
+    ]})
+    assert status == 201
+    assert [(f["key"], f["sensitive"]) for f in body["fields"]] == [
+        ("issuer", False), ("issuer_2", False), ("locker_code", True),
+        ("\u05de\u05e1\u05e4\u05e8_\u05ea\u05d9\u05e7", False), ("document_number", True), ("renewal", False), ("value", False)]
+    assert "storedStatus" not in body
+    assert names(call, "filter=renewal:lt:2031-01-01") == {"Alex passport"}
+    assert names(call, "q=4411") == set()
+    assert call("PATCH", f"/documents/{document_id}/marks", {"item": "fields.locker_code", "marked": True})[0] == 200
+    _, body = call("PATCH", f"/documents/{document_id}", {"fields": {"issuer_2": "", "locker_code": "5522"}})
+    assert {f["key"]: f["value"] for f in body["fields"]}.get("locker_code") == "5522" and len(body["fields"]) == 6
+
+
+@pytest.mark.parametrize("field", [
+    {"label": "", "value": "x"}, {"label": "a", "value": " "}, {"label": "a"}, {"label": "a", "value": "x" * 501},
+    {"label": "Expiry date", "value": "2030-01-01"}, {"label": "a", "value": "2030-02-31", "type": "date"},
+    {"label": "a", "value": "x", "key": "a:b"}, {"label": "a", "value": "x", "edited": True},
+])
+def test_invalid_fields_add_nothing(call, add, field):
+    document_id = add()
+    file = {"fileName": "a.pdf", "contentType": "application/pdf", "size": 5}
+    assert call("POST", f"/documents/{document_id}/fields", {"fields": [{"label": "ok", "value": "1"}, field]})[0] == 400
+    assert call("POST", "/documents", {"files": [file], "fields": [field]})[0] == 400
+    documents = store.list_documents("alex")
+    assert len(documents) == 1 and documents[0]["fields"] == []
+
+
+def test_adding_fields_has_limits(call, add):
+    many = [{"label": "n", "value": "1"}] * 200
+    document_id = add()
+    path = f"/documents/{document_id}/fields"
+    assert call("POST", path, {"fields": many})[0] == 201
+    assert call("POST", path, {"fields": many[:1]})[0] == 409
+    assert call("POST", path, {"fields": many[:1]}, user="sam")[0] == 404
+    assert call("POST", f"/documents/{add(status='processing')}/fields", {"fields": many[:1]})[0] == 409

@@ -2,7 +2,8 @@
 
 Runs when a file arrives in S3, and when the API asks for a document to be read
 again. A document is read when all its files are here and they aren't the ones
-that were read last, so a repeated event does nothing.
+that were read last, so a repeated event does nothing. Nothing is sent to the
+model unless the user asked for the document to be read.
 """
 
 import json
@@ -89,21 +90,45 @@ def claim(user_id: str, document_id: str) -> dict | None:
         ids = sorted(f["fileId"] for f in files)
         if not files or not all(f["arrived"] for f in files) or document.get("readFiles") == ids:
             return None
+        if not document.get("readWithAi", True):
+            if _finish_unread(document):
+                return None
+            continue
         read_id = secrets.token_urlsafe(8)
         if _update(
             user_id, document_id,
             UpdateExpression="SET #status = :processing, #error = :none, processingAt = :now, "
                              "readFiles = :ids, readId = :read",
-            # If a file came or went since, look again.
-            ConditionExpression="#files = :files AND (attribute_not_exists(readFiles) OR readFiles <> :ids)",
-            ExpressionAttributeNames={"#status": "status", "#error": "error", "#files": "files"},
+            # If a file came or went, or a field changed, since then, look again.
+            ConditionExpression="#files = :files AND #fields = :fields "
+                                "AND (attribute_not_exists(readFiles) OR readFiles <> :ids)",
+            ExpressionAttributeNames={
+                "#status": "status", "#error": "error", "#files": "files", "#fields": "fields",
+            },
             ExpressionAttributeValues={
                 ":processing": "processing", ":none": None, ":now": _iso(datetime.now(timezone.utc)),
                 ":ids": ids, ":read": read_id, ":files": document["files"],
+                ":fields": document["fields"],
             },
         ):
             return document | {"readId": read_id}
     return None
+
+
+def _finish_unread(document: dict) -> bool:
+    """Mark a document that isn't to be read as ready. False if it changed in the meantime."""
+    status = document["status"]
+    if status != "uploading" and (status != "processing" or "readId" in document):
+        return True  # settled, or an earlier reading is still going and will settle it
+    return _update(
+        document["userId"], document["fileId"],
+        UpdateExpression="SET #status = :ready, #error = :none",
+        ConditionExpression="#files = :files AND #status = :status AND readWithAi = :no",
+        ExpressionAttributeNames={"#status": "status", "#error": "error", "#files": "files"},
+        ExpressionAttributeValues={
+            ":ready": "ready", ":none": None, ":files": document["files"], ":status": status, ":no": False,
+        },
+    )
 
 
 def extract(document: dict, log: dict) -> dict:

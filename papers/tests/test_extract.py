@@ -273,7 +273,7 @@ def test_edited_date_of_an_older_document_is_kept():
 def test_adding_a_file_reads_again_and_keeps_corrections(call, model, license):
     document_id, _ = license
     model.answer |= {"fields": [value("plate", "XYZ")], "doc_type": "visa"}
-    new = call("POST", f"/documents/{document_id}/files", {"files": [BACK]})[1]["uploads"][0]["fileId"]
+    new = call("POST", f"/documents/{document_id}/files", {"files": [BACK], "readWithAi": True})[1]["uploads"][0]["fileId"]
     assert get(call, document_id)["status"] == "ready"
     arrive(document_id, new, body=picture())
     document = get(call, document_id)
@@ -303,7 +303,7 @@ def test_removing_a_file_reads_again(call, model, invoked, license):
 
 def test_removing_a_file_that_never_arrived_reads_nothing(call, model, invoked, license):
     document_id, _ = license
-    new = call("POST", f"/documents/{document_id}/files", {"files": [BACK]})[1]["uploads"][0]["fileId"]
+    new = call("POST", f"/documents/{document_id}/files", {"files": [BACK], "readWithAi": True})[1]["uploads"][0]["fileId"]
     assert call("DELETE", f"/documents/{document_id}/files/{new}")[1]["status"] == "ready"
     assert invoked == [] and len(model.requests) == 1
 
@@ -321,7 +321,7 @@ def test_details_survive_a_failed_second_reading(call, model, invoked, license):
 
 def test_a_result_that_is_out_of_date_is_dropped(call, model, license):
     document_id, _ = license
-    new = call("POST", f"/documents/{document_id}/files", {"files": [BACK]})[1]["uploads"][0]["fileId"]
+    new = call("POST", f"/documents/{document_id}/files", {"files": [BACK], "readWithAi": True})[1]["uploads"][0]["fileId"]
     key = {"userId": "alex", "fileId": document_id}
     extract.arrived("alex", document_id, new, 5)
     first = extract.claim("alex", document_id)
@@ -434,3 +434,101 @@ def test_keep_edited():
     before = [field("a", "mine", edited=True), field("b", "old"), field("c", "also mine", edited=True)]
     result = schema.keep_edited([field("b", "new"), field("a", "new")], before)
     assert [f["value"] for f in result] == ["new", "mine", "also mine"]
+
+
+# --- Only when asked ---
+
+def unread(call, *files):
+    document_id, ids = create(call, *files, read=False)
+    arrive(document_id, *ids, body=picture())
+    return document_id, ids
+
+
+def test_nothing_is_read_unless_asked(call, model, invoked):
+    created = call("POST", "/documents", {"files": [FRONT]})[1]  # leaving it out means no
+    arrive(created["document"]["documentId"], created["uploads"][0]["fileId"], body=picture())
+    document_id, (front, _) = unread(call, FRONT, BACK)
+    for document in call("GET", "/documents")[1]["documents"]:
+        assert (document["status"], document["error"], document["extraction"], document["unread"]) == ("ready", None, None, True)
+    assert call("DELETE", f"/documents/{document_id}/files/{front}")[1]["status"] == "ready"
+    new = call("POST", f"/documents/{document_id}/files", {"files": [FRONT]})[1]["uploads"][0]["fileId"]
+    arrive(document_id, new, body=picture())
+    assert get(call, document_id)["status"] == "ready"
+    assert model.requests == [] and invoked == []
+
+
+def test_an_unread_document_can_be_read_later(call, model, invoked):
+    document_id, _ = unread(call, FRONT, BACK)
+    assert call("POST", f"/documents/{document_id}/extract")[0] == 202
+    run(invoked)
+    document = get(call, document_id)
+    assert (document["status"], document["docType"], document["unread"]) == ("ready", "driver_license", False)
+    assert len(model.requests) == 1 and sent(model) == ["image", "image"]
+    assert call("POST", f"/documents/{document_id}/extract")[0] == 409
+
+
+def test_file_added_without_asking_keeps_the_details(call, model, invoked, license):
+    document_id, _ = license
+    new = call("POST", f"/documents/{document_id}/files", {"files": [BACK]})[1]["uploads"][0]["fileId"]
+    arrive(document_id, new, body=picture())
+    document = get(call, document_id)
+    assert (document["status"], document["unread"], len(model.requests)) == ("ready", True, 1)
+    assert details(document) == ("My name", {"state": "Iowa", "plate": "ABC"})
+    assert call("POST", f"/documents/{document_id}/extract")[0] == 202
+    run(invoked)
+    assert len(model.requests) == 2 and len(sent(model)) == 3
+
+
+def test_asking_when_adding_a_file_reads_all_files(call, model):
+    document_id, _ = unread(call, FRONT)
+    new = call("POST", f"/documents/{document_id}/files", {"files": [BACK], "readWithAi": True})[1]["uploads"][0]["fileId"]
+    arrive(document_id, new, body=picture())
+    assert get(call, document_id)["status"] == "ready" and sent(model) == ["image", "image"]
+
+
+def test_a_failed_addition_reads_nothing(call, model, invoked):
+    document_id, _ = unread(call, FRONT)
+    new = call("POST", f"/documents/{document_id}/files", {"files": [BACK], "readWithAi": True})[1]["uploads"][0]["fileId"]
+    document = call("DELETE", f"/documents/{document_id}/files/{new}")[1]
+    assert (document["status"], document["unread"]) == ("ready", True)
+    assert model.requests == [] and invoked == []
+
+
+def test_unread_document_with_an_abandoned_file_is_ready(call, model):
+    document_id, (front, _) = create(call, FRONT, BACK, read=False)
+    arrive(document_id, front, body=picture())
+    item = store.table.get_item(Key={"userId": "alex", "fileId": document_id})["Item"]
+    for file in item["files"].values():
+        file["addedAt"] = "2020-01-01T00:00:00Z"
+    store.table.put_item(Item=item)
+    assert (get(call, document_id)["status"], model.requests) == ("ready", [])
+
+
+# --- Fields the user gives ---
+
+@pytest.mark.parametrize("read", [False, True])
+def test_fields_given_at_upload(call, model, read):
+    model.answer["fields"] = [value("plate", "AI"), value("state", "Ohio")]
+    body = {"files": [FRONT], "readWithAi": read, "fields": [{"label": "Plate", "value": "Mine"}]}
+    created = call("POST", "/documents", body)[1]
+    assert [f["value"] for f in created["document"]["fields"]] == ["Mine"]
+    document_id = created["document"]["documentId"]
+    arrive(document_id, created["uploads"][0]["fileId"], body=picture())
+    document = get(call, document_id)
+    expected = {"plate": "Mine", "state": "Ohio"} if read else {"plate": "Mine"}
+    assert (document["status"], details(document)[1]) == ("ready", expected)
+    assert len(model.requests) == int(read)
+
+
+def test_a_field_added_just_before_reading_starts_is_kept(call, model, monkeypatch):
+    document_id, files = create(call, FRONT)
+    update, added = extract._update, []
+
+    def add_first(*args, **changes):
+        if ":processing" in changes["ExpressionAttributeValues"] and not added:
+            added.append(call("POST", f"/documents/{document_id}/fields", {"fields": [{"label": "Late", "value": "x"}]})[0])
+        return update(*args, **changes)
+
+    monkeypatch.setattr(extract, "_update", add_first)
+    arrive(document_id, *files, body=picture())
+    assert added == [201] and details(get(call, document_id))[1] == {"late": "x"}

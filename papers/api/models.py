@@ -9,6 +9,8 @@ MAX_FILE_BYTES = 20 * 1024 * 1024
 MAX_FILES_PER_USER = 200
 MAX_FILES_PER_DOCUMENT = 10
 MAX_TAGS = 10
+MAX_FIELDS = 200
+ALWAYS_SENSITIVE = {"document_number", "account_number"}  # the same as in extraction
 # The properties that can be put on a document's card. Its name is always there.
 MARKABLE = {"subject", "docType", "issueDate", "expiryDate", "tags", "state", "description"}
 
@@ -43,14 +45,35 @@ class NewFile(BaseModel):
     size: int = Field(gt=0)
 
 
+class NewField(BaseModel):
+    """A value the user gives, rather than one AI finds."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    label: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+    value: Annotated[Value, StringConstraints(min_length=1)]
+    type: Literal["text", "date", "number"] = "text"
+    sensitive: bool = False
+    # For filters. Made from the label if left out.
+    key: Annotated[str, StringConstraints(pattern=r"^\w+$", max_length=100)] = ""
+
+
+class AddedFields(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    fields: list[NewField] = Field(min_length=1, max_length=MAX_FIELDS)
+
+
 class NewFiles(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     files: list[NewFile] = Field(min_length=1, max_length=MAX_FILES_PER_DOCUMENT)
+    readWithAi: bool = False  # nothing is sent to the model unless this is true
 
 
 class NewDocument(NewFiles):
     name: Name = ""
+    fields: list[NewField] = Field([], max_length=MAX_FIELDS)
 
 
 class FileChanges(BaseModel):

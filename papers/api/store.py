@@ -87,10 +87,15 @@ def _add_properties(document: dict) -> None:
     document["fields"] = [f for f in fields if f["key"] not in DATES.values()]
 
 
+def _ids(document: dict) -> list[str]:
+    return sorted(f["fileId"] for f in document["files"])
+
+
 def _load(item: dict) -> dict:
     """A stored item as a document, with its files as a list in order."""
     document = _plain(item)
     document["documentId"] = document.pop("fileId")
+    document["storedStatus"] = document["status"]  # it can be shown as another one below
     _add_properties(document)
     document["marked"] = sorted(document.get("marked", []))
 
@@ -108,12 +113,22 @@ def _load(item: dict) -> dict:
     files = [f for f in stored if f["arrived"] or f["addedAt"] > _ago(ABANDONED_AFTER)]
     document["files"] = sorted(files, key=lambda f: f["position"])
 
-    if document["status"] == "uploading" and files and len(files) < len(stored):
-        if all(f["arrived"] for f in files):
+    # Documents stored before there was a choice were all meant to be read.
+    wanted = document.setdefault("readWithAi", True)
+    all_here = bool(files) and all(f["arrived"] for f in files)
+    if document["status"] == "uploading" and all_here and len(files) < len(stored):
+        if wanted:
             document |= {"status": "failed", "error": "Some files didn't finish uploading."}
+        else:
+            document["status"] = "ready"
     started = document.get("processingAt")
     if document["status"] == "processing" and started and started < _ago(STUCK_AFTER):
         document |= {"status": "failed", "error": "Reading took too long. Try again."}
+    # There is something the user can still ask AI to read.
+    document["unread"] = (
+        document["status"] == "ready" and all_here and _ids(document) != document.get("readFiles")
+        and (not wanted or document["extraction"] is None)
+    )
     return document
 
 
@@ -153,7 +168,7 @@ def _new_files(files: list[dict], first_position: int) -> dict:
     }
 
 
-def create_document(user_id: str, name: str, files: list[dict]) -> dict:
+def create_document(user_id: str, name: str, files: list[dict], read_with_ai: bool = False, fields: list[dict] = ()) -> dict:
     now = datetime.now(timezone.utc)
     item = {
         "userId": user_id,
@@ -170,9 +185,10 @@ def create_document(user_id: str, name: str, files: list[dict]) -> dict:
         "expiryDate": "",
         "tags": [],
         "state": "current",
-        "fields": [],
+        "fields": list(fields),
         "extraction": None,
         "files": _new_files(files, 0),
+        "readWithAi": read_with_ai,
         # Removed by DynamoDB if no file ever arrives; cleared when the first one does.
         "expiresAt": int((now + UPLOAD_EXPIRES).timestamp()),
     }
@@ -203,7 +219,7 @@ def save_changes(before: dict, changes: dict) -> dict:
     unchanged = Attr("fileId").exists()
     corrected = changes.keys() & FROM_AI
     if "fields" in changes:
-        unchanged = Attr("status").eq(before["status"]) & Attr("fields").eq(before["storedFields"])
+        unchanged = Attr("status").eq(before["storedStatus"]) & Attr("fields").eq(before["storedFields"])
         if before["fields"] != before["storedFields"]:
             # An older document, with its dates only among the fields being replaced.
             changes = {name: before[name] for name in DATES} | changes
@@ -247,17 +263,17 @@ def _store_files(document: dict) -> None:
         )
 
 
-def add_files(document: dict, files: list[dict]) -> tuple[dict, list[str]]:
+def add_files(document: dict, files: list[dict], read_with_ai: bool = False) -> tuple[dict, list[str]]:
     """Add files after the existing ones. Returns the document and the new files' ids."""
     _store_files(document)
     last = max((f["position"] for f in document["files"]), default=-1)
     new = list(_new_files(files, last + 1).items())
     saved = _update(
         document,
-        "SET " + ", ".join(f"#files.#f{i} = :f{i}" for i in range(len(new))),
+        "SET readWithAi = :read, " + ", ".join(f"#files.#f{i} = :f{i}" for i in range(len(new))),
         Attr("fileId").exists(),
         {"#files": "files"} | {f"#f{i}": file_id for i, (file_id, _) in enumerate(new)},
-        {f":f{i}": file for i, (_, file) in enumerate(new)},
+        {f":f{i}": file for i, (_, file) in enumerate(new)} | {":read": read_with_ai},
     )
     return saved, [file_id for file_id, _ in new]
 
@@ -277,26 +293,28 @@ def delete_file(document: dict, file_id: str) -> dict:
     saved = _update(
         document, "REMOVE #files.#id", Attr("fileId").exists(), {"#files": "files", "#id": file_id},
     )
-    files = saved["files"]
-    if all(f["arrived"] for f in files) and sorted(f["fileId"] for f in files) != saved.get("readFiles"):
+    was_read = saved["readWithAi"] and saved.get("readFiles")
+    if was_read and all(f["arrived"] for f in saved["files"]) and _ids(saved) != saved["readFiles"]:
         return _start_reading(saved, Attr("fileId").exists())
     return saved
 
 
 def read_again(document: dict) -> dict:
-    """Read a failed document again."""
+    """Read a document that failed, or that wasn't read. Asking for it is agreeing to it."""
     _store_files(document)
     retries = document.get("retries", 0)
     # The count stops a second click, and a late result, from starting it twice.
     same = Attr("retries").eq(retries) if retries else Attr("retries").not_exists()
-    return _start_reading(document, same & Attr("status").ne("ready"), retries + 1)
+    not_read = Attr("status").ne("ready") | Attr("readFiles").not_exists() | Attr("readFiles").ne(_ids(document))
+    return _start_reading(document, same & not_read, retries + 1)
 
 
 def _start_reading(document: dict, condition, retries: int | None = None) -> dict:
     values = {":processing": "processing", ":none": None, ":now": _ago(timedelta())}
     count = ""
     if retries:
-        count, values[":retries"] = ", retries = :retries", retries
+        count = ", retries = :retries, readWithAi = :yes"
+        values |= {":retries": retries, ":yes": True}
     saved = _update(
         document,
         f"SET #status = :processing, #error = :none, processingAt = :now{count} REMOVE readFiles, readId",
