@@ -257,3 +257,36 @@ def test_subjects_belong_to_one_user_and_stay_out_of_logs(call, subjects, capsys
     assert call("PATCH", "/subjects", {"name": "Car", "newName": "x"}, user="sam")[0] == 404
     call("PATCH", "/subjects", {"name": "Car", "newName": "Van"})
     assert "Car" not in capsys.readouterr().out
+
+
+def test_marked_values_are_on_the_card(call, add):
+    marked = add(name="Passport", subject="Alex Doe", fields=PASSPORT)
+    add(name="Plain", subject="Alex Doe", fields=PASSPORT)
+    add(name="Other", subject="Acme", fields=PASSPORT)
+    for item in ("fields.document_number", "issueDate", "fields.issuer"):
+        assert call("PATCH", f"/documents/{marked}/marks", {"item": item, "marked": True})[0] == 200
+    status, body = call("PATCH", f"/documents/{marked}/marks", {"item": "fields.issuer", "marked": False})
+    assert (status, body["marked"]) == (200, ["fields.document_number", "issueDate"])
+    assert len(body["fields"]) == 2  # the page still gets every field
+
+    _, body = call("GET", "/documents", query="filter=subject:eq:alex+doe&cards=true")
+    cards = {d["name"]: ([f["value"] for f in d["fields"]], d["marked"]) for d in body["documents"]}
+    assert cards == {"Passport": (["X1234567"], ["fields.document_number", "issueDate"]), "Plain": ([], [])}
+    _, body = call("GET", "/documents")
+    assert all("fields" not in d for d in body["documents"])
+
+
+def test_the_last_mark_can_be_taken_off(call, add):
+    path = f"/documents/{add()}/marks"
+    call("PATCH", path, {"item": "tags", "marked": True})
+    assert call("PATCH", path, {"item": "tags", "marked": False})[1]["marked"] == []
+    assert call("PATCH", path, {"item": "tags", "marked": False})[1]["marked"] == []
+
+
+@pytest.mark.parametrize("item", ["userId", "issuer", "fields.missing", ""])
+def test_only_existing_values_can_be_marked(call, add, item):
+    assert call("PATCH", f"/documents/{add(fields=PASSPORT)}/marks", {"item": item, "marked": True})[0] == 400
+
+
+def test_another_users_document_cant_be_marked(call, add):
+    assert call("PATCH", f"/documents/{add()}/marks", {"item": "tags", "marked": True}, user="sam")[0] == 404

@@ -92,6 +92,7 @@ def _load(item: dict) -> dict:
     document = _plain(item)
     document["documentId"] = document.pop("fileId")
     _add_properties(document)
+    document["marked"] = sorted(document.get("marked", []))
 
     if "files" not in document:
         document["files"] = {ORIGINAL: {
@@ -214,6 +215,15 @@ def save_changes(before: dict, changes: dict) -> dict:
         unchanged,
         {f"#{k}": k for k in changes},
         {f":{k}": v for k, v in changes.items()},
+    )
+
+
+def mark(document: dict, item: str, marked: bool) -> dict:
+    """Put a value on the document's card, or take it off."""
+    # A set, so two marks made at once are both kept. Reading the document again doesn't touch it.
+    return _update(
+        document, f"{'ADD' if marked else 'DELETE'} #marked :item", Attr("fileId").exists(),
+        {"#marked": "marked"}, {":item": {item}},
     )
 
 

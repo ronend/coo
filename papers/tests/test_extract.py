@@ -282,6 +282,16 @@ def test_adding_a_file_reads_again_and_keeps_corrections(call, model, license):
     assert document["docType"] == "visa"
 
 
+def test_marks_stay_when_a_document_is_read_again(call, invoked, license):
+    document_id, (front, _) = license
+    for item in ("fields.plate", "tags"):
+        assert call("PATCH", f"/documents/{document_id}/marks", {"item": item, "marked": True})[0] == 200
+    call("DELETE", f"/documents/{document_id}/files/{front}")
+    run(invoked)
+    document = get(call, document_id)
+    assert (document["status"], document["marked"]) == ("ready", ["fields.plate", "tags"])
+
+
 def test_removing_a_file_reads_again(call, model, invoked, license):
     document_id, (front, _) = license
     status, body = call("DELETE", f"/documents/{document_id}/files/{front}")

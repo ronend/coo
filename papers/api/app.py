@@ -14,7 +14,7 @@ import filters
 import store
 from models import (
     MAX_FILE_BYTES, MAX_FILES_PER_DOCUMENT, MAX_FILES_PER_USER,
-    Changes, FileChanges, NewDocument, NewFile, NewFiles, SubjectChange, is_date,
+    MARKABLE, Changes, FileChanges, Mark, NewDocument, NewFile, NewFiles, SubjectChange, is_date,
 )
 
 
@@ -104,6 +104,12 @@ def public(document: dict) -> dict:
     return {k: v for k, v in document.items() if k not in hidden} | {"files": files}
 
 
+def card(document: dict) -> dict:
+    """The document with only its marked fields."""
+    fields = [f for f in document["fields"] if f"fields.{f['key']}" in document["marked"]]
+    return public(document) | {"fields": fields}
+
+
 def check_files(user_id: str, files: list[NewFile]) -> None:
     if any(f.size > MAX_FILE_BYTES for f in files):
         raise ApiError(413, "too_large", "Files can be up to 20 MB.")
@@ -129,7 +135,7 @@ def create_document(body: NewDocument, user: User):
 
 
 @router.get("/documents")
-def list_documents(user: User, q: str = "", filter: Annotated[list[str], Query()] = []):
+def list_documents(user: User, q: str = "", filter: Annotated[list[str], Query()] = [], cards: bool = False):
     try:
         wanted = [filters.parse(text) for text in filter]
     except filters.BadFilter as error:
@@ -140,7 +146,7 @@ def list_documents(user: User, q: str = "", filter: Annotated[list[str], Query()
         if filters.matches_text(d, q.strip()) and all(filters.matches(d, *w) for w in wanted)
     ]
     return {
-        "documents": [{k: v for k, v in public(d).items() if k != "fields"} for d in found],
+        "documents": [card(d) if cards else {k: v for k, v in public(d).items() if k != "fields"} for d in found],
         "filters": filters.choices(documents),
         "total": len(documents),
     }
@@ -168,6 +174,15 @@ def correct_document(document_id: str, body: Changes, user: User):
     if "fields" in changes:
         changes["fields"] = corrected(document["fields"], changes["fields"])
     return public(store.save_changes(document, changes) if changes else document)
+
+
+@router.patch("/documents/{document_id}/marks")
+def mark(document_id: str, body: Mark, user: User):
+    document = find(user, document_id)
+    known = MARKABLE | {f"fields.{f['key']}" for f in document["fields"]}
+    if body.marked and body.item not in known:
+        raise ApiError(400, "unknown_field", "Only existing values can be marked.")
+    return public(store.mark(document, body.item, body.marked))
 
 
 def known_spelling(subject: str, documents: list[dict]) -> str:

@@ -9,6 +9,8 @@ MAX_FILE_BYTES = 20 * 1024 * 1024
 MAX_FILES_PER_USER = 200
 MAX_FILES_PER_DOCUMENT = 10
 MAX_TAGS = 10
+# The properties that can be put on a document's card. Its name is always there.
+MARKABLE = {"subject", "docType", "issueDate", "expiryDate", "tags", "state", "description"}
 
 ContentType = Literal["application/pdf", "image/png", "image/jpeg"]
 DocType = Literal[
@@ -70,6 +72,14 @@ class Changes(BaseModel):
     tags: Annotated[list[Tag], Field(max_length=MAX_TAGS), AfterValidator(_once)] = None
     state: Literal["current", "archived"] = None
     fields: dict[str, Value] = None
+
+
+class Mark(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # A property's name, or "fields." and the key of an extracted field.
+    item: Annotated[str, StringConstraints(min_length=1, max_length=200)]
+    marked: bool
 
 
 class SubjectChange(BaseModel):

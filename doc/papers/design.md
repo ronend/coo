@@ -78,6 +78,7 @@ One table: partition key `userId` (the Cognito `sub`), sort key `fileId` (random
   "issueDate": "2024-12-01",                    // empty if there is none
   "expiryDate": "2030-12-01",
   "tags": ["car", "home"],                      // up to 10, free text, given by the user
+  "marked": ["fields.document_number", "issueDate"],   // a set: what is on the document's card
   "state": "current",                           // current | archived; "Status" in the UI
   "fields": [
     { "key": "document_number", "label": "License number", "value": "…", "type": "text", "sensitive": true,  "page": 1, "check": false, "edited": false },
@@ -90,6 +91,8 @@ One table: partition key `userId` (the Cognito `sub`), sort key `fileId` (random
 Every document has the properties `name`, `subject`, `description`, `docType`, `issueDate`, `expiryDate`, `tags` and `state`, whether AI has read it or not. AI fills in all but the name, tags and state. In documents stored before these existed, the description is in `summary` and the two dates are among `fields`; some have a single `tag`. The API moves them when it reads the record.
 
 Subjects have no table of their own. A subject is the text in `subject`, and exists as long as a document has it. The API keeps one spelling: a name that differs only in case from a known subject is saved as the known one.
+
+**Card.** A document's card has its name and the values the user marked. `marked` holds names of properties, and `fields.<key>` for extracted fields. It is kept apart from the values, so reading the document again keeps the marks. A mark whose value is empty or gone is ignored.
 
 A document has 1 to 10 files. They are a map, so two files arriving at once can't overwrite each other.
 
@@ -106,9 +109,10 @@ JSON under `/api/papers`; the routes below leave that prefix out. The API receiv
 | Route | Purpose |
 | --- | --- |
 | `POST /documents` | Start a document. Body `{name, files: [{fileName, contentType, size, label}]}`; returns `{document, uploads: [{fileId, url, fields}]}`. An empty `name` comes from the first file's name |
-| `GET /documents` | List and filter |
+| `GET /documents` | List and filter. With `cards=true`, each document also has its marked fields |
 | `GET /documents/{id}` | All metadata, including extracted fields |
 | `PATCH /documents/{id}` | Change properties at any time, or correct fields once the document has been read. Body has any of `name`, `secondaryName`, `subject`, `docType`, `description`, `issueDate`, `expiryDate`, `tags`, `state`, and `fields: {"<key>": "<new value>"}`. An empty value removes the field. `tags` replaces the whole list |
+| `PATCH /documents/{id}/marks` | Put a value on the card or take it off. Body `{item, marked}`, where `item` is written as in `marked` |
 | `DELETE /documents/{id}` | Delete the document and all its files |
 | `POST /documents/{id}/extract` | Try extraction again; only when `failed`, at most 3 times |
 | `POST /documents/{id}/files` | Add files. Body `{files: […]}`; returns the same as `POST /documents` |
@@ -134,7 +138,7 @@ GET /documents?filter=issuer:contains:state&filter=expiry_date:lt:2027-06-01
 - `filter` is `<field>:<operator>:<value>`, split on the first two colons only. Operators are `eq`, `contains`, `lt` and `gt`; text ignores case. Several filters must all match.
 - A field is any extracted `key`, or `name`, `subject`, `doc_type`, `issue_date`, `expiry_date`, `description`, `tag`, `state`, `created_at`, `status` or `content_type`. An empty value never matches. `tag` matches when any of the tags does.
 - Values marked sensitive are skipped by both `q` and `filter`, so searching by ID number finds nothing. This keeps ID numbers out of URLs.
-- Results are newest first and leave out field values. The response is `{documents, filters: {docTypes, subjects, tags, fieldKeys}, total}`; the UI fills its filter menus from `filters`.
+- Results are newest first and leave out field values, except the marked ones when `cards=true`. The response is `{documents, filters: {docTypes, subjects, tags, fieldKeys}, total}`; the UI fills its filter menus from `filters`.
 
 The Lambda reads all of the user's records and filters them in code. At 100 files per user this is fast and costs practically nothing. Don't add a search service or indexes.
 
