@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { go } from '../url';
+import { go, subjectUrl } from '../url';
 import { changeSubject, listSubjects, type Subject } from './api';
 
 /** Every subject, to rename, merge or remove. */
@@ -68,7 +68,7 @@ function Row({ subject, onChange }: RowProps) {
     <li>
       {draft === undefined ? (
         <div className="line">
-          <button className="link" onClick={() => go(`/?${new URLSearchParams({ subject: name, state: 'all' })}`)}>{name}</button>
+          <button className="link" onClick={() => go(subjectUrl(name))}>{name}</button>
           <span className="muted count">{documents === 1 ? '1 document' : `${documents} documents`}</span>
           <button className="small" aria-label={`Rename ${name}`} disabled={busy} onClick={() => setDraft(name)}>Rename</button>
           <button className="small danger" aria-label={`Remove ${name}`} disabled={busy} onClick={() => change('')}>Remove</button>

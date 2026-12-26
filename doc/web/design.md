@@ -67,16 +67,17 @@ Car insurance                                        Reading…
 ← Documents  Alex passport                       [Unlock]
             US passport, Alex Doe, expires Dec 2030
 ┌───────────────────────┐   [ Find a value…             ]
-│                       │   Passport number   •••• 4492   [Show] [Copy]
-│    document preview   │   Date of expiry    Dec 1, 2030            [Copy]
-│                       │   Nationality       United States          [Copy]
+│                       │   Passport number   •••• 4492   [Show] ★ ⧉
+│    document preview   │   Date of expiry    Dec 1, 2030            ☆ ⧉
+│                       │   Nationality       United States          ☆ ⧉
 └───────────────────────┘   Read by AI. Check against the document.
 ```
 
 - **Unlock.** The page opens locked: nothing on it can be changed. Unlock turns every value into a box and shows Add files, Delete, Remove and Archive. A changed box gets Save and Undo; Enter saves and Esc undoes. Lock, or leaving with "← Documents", asks before dropping changes that aren't saved.
 - **Properties** sit under the title: subject, type, issue date, expiry date, tags, status and description. An empty one shows "Not set". Tags are typed separated by commas. The subject box suggests known subjects and accepts a new one. One button archives a document or makes it current.
 - **Find a value** filters the list as you type, by label and by value. Clearing it brings back the full list to scroll.
-- **Copy** sits beside every value. It copies the full stored value, including hidden ones without showing them, and briefly changes to "Copied".
+- **Copy** is an icon beside every value, properties included. It copies the full stored value, including hidden ones without showing them, and briefly turns into a tick. Screen readers hear "Copied".
+- **Mark** is a star beside every value. A filled star means the value is on the document's card. Marking needs Unlock; a locked page shows only the filled stars.
 - Clearing an extracted value removes the field. A corrected value is marked "Edited".
 - Values with `check` set show "Check this" beside them. Correcting the value clears it, and so does "It's right".
 - Sensitive values show only their last four characters until "Show" is pressed. Values shorter than eight characters show dots only. A hidden value must be shown before it can be changed.
@@ -86,7 +87,9 @@ Car insurance                                        Reading…
 - On phones, the values come first and the previews sit below.
 - Delete asks for confirmation.
 
-**Subjects** (`?page=subjects`). A list of every subject with its number of documents. The name opens those documents, archived ones included. Rename changes it on all of them, and asks first if the new name is another subject, because that merges the two. Remove asks first, and keeps the documents. A new subject is made by typing it on a document.
+**Subjects** (`?page=subjects`). A list of every subject with its number of documents. The name opens the subject's page. Rename changes it on all of them, and asks first if the new name is another subject, because that merges the two. Remove asks first, and keeps the documents. A new subject is made by typing it on a document.
+
+**Subject** (`?page=subject&subject=<name>`). The cards of all the subject's documents, archived ones last. A card shows the document's name, which opens it, and its marked values, each with a copy icon. Hidden values need Show here too. The subject on a locked document links to this page.
 
 **Style.** Reuse organizer's color tokens and light and dark themes from its [`coo-ui-ux-spec.md`](https://github.com/ronend/organizer/blob/main/coo-ui-ux-spec.md). System font. Buttons at least 44 px on touch screens, full keyboard use, and every status shown as a word.
 
@@ -119,7 +122,7 @@ The sign-in return address is the page's own address (`window.location.origin`),
 ```
 web/
 ├── src/          App.tsx  SignIn.tsx  auth.ts  http.ts  url.ts  styles.css
-├── src/papers/   DocumentList.tsx  DocumentView.tsx  Upload.tsx  Editable.tsx  Properties.tsx  Subjects.tsx  Viewer.tsx  api.ts  format.ts  lock.ts
+├── src/papers/   DocumentList.tsx  DocumentView.tsx  Upload.tsx  Editable.tsx  Properties.tsx  Subjects.tsx  SubjectPage.tsx  Icons.tsx  Viewer.tsx  api.ts  format.ts  lock.ts
 └── iac/          template.yaml  samconfig.toml
 ```
 

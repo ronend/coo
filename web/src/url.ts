@@ -24,6 +24,9 @@ export function withParams(changes: Record<string, string>): string {
   return params.size ? `/?${params}` : '/';
 }
 
+/** The page with the cards of a subject. */
+export const subjectUrl = (name: string) => `/?${new URLSearchParams({ page: 'subject', subject: name })}`;
+
 /** Go to a new address. `replace` leaves no step for the Back button. */
 export function go(url: string, replace = false) {
   window.history[replace ? 'replaceState' : 'pushState'](null, '', url);

@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import { go, withParams } from '../url';
+import { go, useParams, withParams } from '../url';
 import {
-  correctDocument, deleteDocument, deleteFile, getDocument, getLink, isWaiting, labelFile, readAgain,
+  correctDocument, deleteDocument, deleteFile, getDocument, getLink, isWaiting, labelFile, markItem, readAgain,
   type Changes, type DocumentDetails, type DocumentFile, type Field,
 } from './api';
 import { Editable } from './Editable';
 import { day, masked, statusText } from './format';
+import { CopyButton, Mark } from './Icons';
 import { LockContext, useUnlocked } from './lock';
 import { Properties } from './Properties';
 import { Upload } from './Upload';
@@ -63,7 +64,10 @@ export function DocumentView({ id }: { id: string }) {
   }
   const save = async (changes: Changes) => setDocument(await correctDocument(id, changes));
 
-  const backButton = <button className="small" onClick={() => mayDiscard() && back()}>← Documents</button>;
+  const mark = async (item: string, marked: boolean) => setDocument(await markItem(id, item, marked));
+
+  const from = useParams().get('page') === 'subject' ? 'Subject' : 'Documents';
+  const backButton = <button className="small" onClick={() => mayDiscard() && back()}>← {from}</button>;
   if (!document) {
     return (
       <>
@@ -121,7 +125,7 @@ export function DocumentView({ id }: { id: string }) {
         <p className="muted">
           Added {day(document.createdAt)}{files.length > 1 && ` · ${files.length} files`}
         </p>
-        <Properties document={document} onSave={save} />
+        <Properties document={document} onSave={save} onMark={mark} />
 
         {status !== 'ready' && (
           <div className="line">
@@ -135,7 +139,7 @@ export function DocumentView({ id }: { id: string }) {
         {hasDetails ? (
           <div className="columns">
             <section aria-label="Details">
-              <Values fields={document.fields} onSave={(key, value) => save({ fields: { [key]: value } })} />
+              <Values document={document} onSave={(key, value) => save({ fields: { [key]: value } })} onMark={mark} />
             </section>
             {previews}
           </div>
@@ -154,7 +158,13 @@ export function DocumentView({ id }: { id: string }) {
   );
 }
 
-function Values({ fields, onSave }: { fields: Field[]; onSave: (key: string, value: string) => Promise<void> }) {
+interface ValuesProps {
+  document: DocumentDetails;
+  onSave: (key: string, value: string) => Promise<void>;
+  onMark: (item: string, marked: boolean) => Promise<void>;
+}
+
+function Values({ document: { fields, marked }, onSave, onMark }: ValuesProps) {
   const [find, setFind] = useState('');
   const text = find.trim().toLowerCase();
   const shown = fields.filter((f) =>
@@ -164,7 +174,12 @@ function Values({ fields, onSave }: { fields: Field[]; onSave: (key: string, val
       <input type="search" className="wide" placeholder="Find a value…" aria-label="Find a value"
         value={find} onChange={(e) => setFind(e.target.value)} />
       <ul className="values">
-        {shown.map((field) => <Value key={field.key} field={field} onSave={(value) => onSave(field.key, value)} />)}
+        {shown.map((field) => (
+          <Value
+            key={field.key} field={field} onSave={(value) => onSave(field.key, value)}
+            marked={marked.includes(`fields.${field.key}`)} onMark={(on) => onMark(`fields.${field.key}`, on)}
+          />
+        ))}
       </ul>
       {shown.length === 0 && <p className="muted">{fields.length ? 'No values match.' : 'No values were found.'}</p>}
       <p className="muted">Read by AI. Check against the document.</p>
@@ -172,7 +187,14 @@ function Values({ fields, onSave }: { fields: Field[]; onSave: (key: string, val
   );
 }
 
-function Value({ field, onSave }: { field: Field; onSave: (value: string) => Promise<void> }) {
+interface ValueProps {
+  field: Field;
+  marked: boolean;
+  onSave: (value: string) => Promise<void>;
+  onMark: (marked: boolean) => Promise<void>;
+}
+
+function Value({ field, marked, onSave, onMark }: ValueProps) {
   const unlocked = useUnlocked();
   const [error, setError] = useState('');
   const attempt = (action: () => Promise<void>) => {
@@ -180,13 +202,6 @@ function Value({ field, onSave }: { field: Field; onSave: (value: string) => Pro
     action().catch((e: Error) => setError(e.message));
   };
   const [visible, setVisible] = useState(false);
-  const [copied, setCopied] = useState('');
-
-  async function copy() {
-    const done = await navigator.clipboard.writeText(field.value).then(() => 'Copied', () => "Couldn't copy");
-    setCopied(done);
-    window.setTimeout(() => setCopied(''), 1500);
-  }
 
   const text = field.sensitive && !visible ? masked(field.value) : field.type === 'date' ? day(field.value) : field.value;
   return (
@@ -213,9 +228,8 @@ function Value({ field, onSave }: { field: Field; onSave: (value: string) => Pro
             {visible ? 'Hide' : 'Show'}
           </button>
         )}
-        <button className="small" aria-label={copied ? undefined : `Copy ${field.label}`} aria-live="polite" onClick={copy}>
-          {copied || 'Copy'}
-        </button>
+        <Mark label={field.label} marked={marked} onMark={onMark} />
+        <CopyButton label={field.label} value={field.value} />
       </div>
       {error && <p role="alert" className="bad">{error}</p>}
     </li>

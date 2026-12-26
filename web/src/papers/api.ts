@@ -37,6 +37,8 @@ export interface PaperDocument {
   expiryDate: string;
   tags: string[];
   state: 'current' | 'archived';
+  /** What is on the document's card: names of properties, and "fields.<key>" for extracted fields. */
+  marked: string[];
   /** How much was read; null if the document never was. */
   extraction: { pages: number; pagesRead: number } | null;
   files: DocumentFile[];
@@ -96,6 +98,8 @@ export const listDocuments = (query: URLSearchParams) => request<DocumentList>(`
 export const getDocument = (id: string) => request<DocumentDetails>(`${DOCUMENTS}/${id}`);
 export const correctDocument = (id: string, changes: Changes) =>
   request<DocumentDetails>(`${DOCUMENTS}/${id}`, json('PATCH', changes));
+export const markItem = (id: string, item: string, marked: boolean) =>
+  request<DocumentDetails>(`${DOCUMENTS}/${id}/marks`, json('PATCH', { item, marked }));
 export const readAgain = (id: string) => request<DocumentDetails>(`${DOCUMENTS}/${id}/extract`, { method: 'POST' });
 export const deleteDocument = (id: string) => request<void>(`${DOCUMENTS}/${id}`, { method: 'DELETE' });
 
@@ -113,6 +117,12 @@ export const listSubjects = () => request<SubjectList>(SUBJECTS).then((r) => r.s
 /** Rename a subject, merge it into the one with that name, or remove it with an empty name. */
 export const changeSubject = (name: string, newName: string) =>
   request<SubjectList>(SUBJECTS, json('PATCH', { name, newName })).then((r) => r.subjects);
+
+/** The documents of a subject, each with only its marked fields. */
+export const listCards = (subject: string) =>
+  request<{ documents: DocumentDetails[] }>(
+    `${DOCUMENTS}?${new URLSearchParams({ filter: `subject:eq:${subject}`, cards: 'true' })}`,
+  ).then((r) => r.documents);
 
 type Progress = (percent: number) => void;
 
