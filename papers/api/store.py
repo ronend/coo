@@ -21,7 +21,7 @@ ABANDONED_AFTER = timedelta(hours=1)
 STUCK_AFTER = timedelta(minutes=10)
 MAX_RETRIES = 3
 # Properties the AI fills in. Once the user changes one, reading again keeps it.
-FROM_AI = {"secondaryName", "docType", "description", "issueDate", "expiryDate"}
+FROM_AI = {"secondaryName", "docType", "subject", "description", "issueDate", "expiryDate"}
 DATES = {"issueDate": "issue_date", "expiryDate": "expiry_date"}
 EXTENSIONS = {"application/pdf": ".pdf", "image/png": ".png", "image/jpeg": ".jpg"}
 # The only file of a document stored before documents could have several.
@@ -76,7 +76,9 @@ def _add_properties(document: dict) -> None:
     """Fill in what a document stored before it had these properties lacks."""
     summary = document.pop("summary", None)
     document.setdefault("description", summary or "")
-    document.setdefault("tag", "")
+    document.setdefault("subject", "")
+    tag = document.pop("tag", "")  # there was one at first
+    document.setdefault("tags", [tag] if tag else [])
     document.setdefault("state", "current")
     # The two dates used to be among the fields.
     fields = document["storedFields"] = document["fields"]
@@ -161,10 +163,11 @@ def create_document(user_id: str, name: str, files: list[dict]) -> dict:
         "status": "uploading",
         "error": None,
         "docType": None,
+        "subject": "",
         "description": "",
         "issueDate": "",
         "expiryDate": "",
-        "tag": "",
+        "tags": [],
         "state": "current",
         "fields": [],
         "extraction": None,
@@ -212,6 +215,16 @@ def save_changes(before: dict, changes: dict) -> dict:
         {f"#{k}": k for k in changes},
         {f":{k}": v for k, v in changes.items()},
     )
+
+
+def rename_subject(documents: list[dict], name: str, new_name: str) -> None:
+    """Change a subject in every document that has it. It can be run again if it stops halfway."""
+    for document in documents:
+        if document["subject"].casefold() == name.casefold() and document["subject"] != new_name:
+            try:
+                save_changes(document, {"subject": new_name})
+            except Conflict:
+                pass  # deleted in the meantime
 
 
 def _store_files(document: dict) -> None:

@@ -25,6 +25,7 @@ def _object(**properties) -> dict:
 SCHEMA = _object(
     secondary_name={"type": "string"},
     doc_type={"type": "string", "enum": DOC_TYPES},
+    subject={"type": "string"},
     description={"type": "string"},
     issue_date={"type": "string"},
     expiry_date={"type": "string"},
@@ -70,6 +71,12 @@ def take_dates(found: dict, before: list[dict]) -> dict:
     edited = {f["key"]: f["value"] for f in before if f["edited"]}
     dates = {name: edited.get(key, found[key].strip()) for name, key in DATES.items()}
     return {name: value if _is_date(value) else "" for name, value in dates.items()}
+
+
+def match_subject(found: str, known: list[str]) -> str:
+    """The subject, written as the user already has it."""
+    found = " ".join(found.split())[:100].strip()
+    return next((name for name in known if name.casefold() == found.casefold()), found)
 
 
 def keep_edited(fields: list[dict], before: list[dict]) -> list[dict]:

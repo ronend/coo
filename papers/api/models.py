@@ -3,11 +3,12 @@
 from datetime import date
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
 
 MAX_FILE_BYTES = 20 * 1024 * 1024
 MAX_FILES_PER_USER = 200
 MAX_FILES_PER_DOCUMENT = 10
+MAX_TAGS = 10
 
 ContentType = Literal["application/pdf", "image/png", "image/jpeg"]
 DocType = Literal[
@@ -18,7 +19,17 @@ DocType = Literal[
 Name = Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)]
 Label = Annotated[str, StringConstraints(strip_whitespace=True, max_length=50)]
 Description = Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)]
+Tag = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50, pattern="^[^,]*$")]
+Subject = Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)]
 Value = Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)]
+
+
+def _once(tags: list[str]) -> list[str]:
+    """Each tag once, ignoring case, in the order given."""
+    kept = {}
+    for tag in tags:
+        kept.setdefault(tag.casefold(), tag)
+    return list(kept.values())
 
 
 class NewFile(BaseModel):
@@ -52,12 +63,20 @@ class Changes(BaseModel):
     name: Annotated[Name, StringConstraints(min_length=1)] = None
     secondaryName: Name = None
     docType: DocType = None
+    subject: Subject = None
     description: Description = None
     issueDate: Value = None  # YYYY-MM-DD, or empty
     expiryDate: Value = None
-    tag: Label = None
+    tags: Annotated[list[Tag], Field(max_length=MAX_TAGS), AfterValidator(_once)] = None
     state: Literal["current", "archived"] = None
     fields: dict[str, Value] = None
+
+
+class SubjectChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: Annotated[Subject, StringConstraints(min_length=1)]
+    newName: Subject  # empty removes the subject from its documents
 
 
 def is_date(value: str) -> bool:

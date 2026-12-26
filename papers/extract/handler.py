@@ -14,11 +14,12 @@ from urllib.parse import unquote_plus
 
 import anthropic
 import boto3
+from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
 import prompt
 from prepare import Unreadable, prepare
-from schema import clean_fields, keep_edited, take_dates
+from schema import clean_fields, keep_edited, match_subject, take_dates
 
 REGION = os.environ.get("AWS_REGION", "us-east-1")
 BUCKET = os.environ["FILES_BUCKET"]
@@ -109,7 +110,8 @@ def extract(document: dict, log: dict) -> dict:
     """Read the document. Returns the attributes to save."""
     files = _files(document)
     prepared = prepare((f["label"], f["contentType"], _bytes(document, f["fileId"])) for f in files)
-    answer, usage = prompt.ask(prepared.content)
+    known = subjects(document["userId"])
+    answer, usage = prompt.ask(prepared.content, known)
     log |= {"inputTokens": usage.input_tokens, "outputTokens": usage.output_tokens}
     found = json.loads(answer)
     return {
@@ -117,6 +119,7 @@ def extract(document: dict, log: dict) -> dict:
         "error": None,
         "secondaryName": found["secondary_name"].strip()[:200],
         "docType": found["doc_type"],
+        "subject": match_subject(found["subject"], known),
         "description": found["description"].strip()[:1000],
         **take_dates(found, document["fields"]),
         "fields": keep_edited(clean_fields(found["fields"], prepared.texts), document["fields"]),
@@ -129,6 +132,20 @@ def extract(document: dict, log: dict) -> dict:
             "outputTokens": usage.output_tokens,
         },
     }
+
+
+def subjects(user_id: str) -> list[str]:
+    """The subjects the user already has, at most 200."""
+    names, start = {}, {}
+    while True:
+        page = table.query(
+            KeyConditionExpression=Key("userId").eq(user_id), ProjectionExpression="subject", **start)
+        for item in page["Items"]:
+            if item.get("subject"):
+                names.setdefault(item["subject"].casefold(), item["subject"])
+        if "LastEvaluatedKey" not in page:
+            return sorted(names.values())[:200]
+        start = {"ExclusiveStartKey": page["LastEvaluatedKey"]}
 
 
 def save(document: dict, result: dict) -> bool:

@@ -14,7 +14,7 @@ import filters
 import store
 from models import (
     MAX_FILE_BYTES, MAX_FILES_PER_DOCUMENT, MAX_FILES_PER_USER,
-    Changes, FileChanges, NewDocument, NewFile, NewFiles, is_date,
+    Changes, FileChanges, NewDocument, NewFile, NewFiles, SubjectChange, is_date,
 )
 
 
@@ -162,9 +162,18 @@ def correct_document(document_id: str, body: Changes, user: User):
     for name, label in (("issueDate", "Issue date"), ("expiryDate", "Expiry date")):
         if changes.get(name) and not is_date(changes[name]):
             raise ApiError(400, "invalid_date", f"{label} must be a real date, as YYYY-MM-DD.")
+    if changes.get("subject"):
+        others = [d for d in store.list_documents(user) if d["documentId"] != document_id]
+        changes["subject"] = known_spelling(changes["subject"], others)
     if "fields" in changes:
         changes["fields"] = corrected(document["fields"], changes["fields"])
     return public(store.save_changes(document, changes) if changes else document)
+
+
+def known_spelling(subject: str, documents: list[dict]) -> str:
+    """The subject as it is already written elsewhere, so "alex doe" and "Alex Doe" stay one."""
+    names = {s["name"].casefold(): s["name"] for s in filters.subjects(documents)}
+    return names.get(subject.casefold(), subject)
 
 
 def corrected(fields: list[dict], values: dict[str, str]) -> list[dict]:
@@ -233,6 +242,23 @@ def download(document_id: str, file_id: str, user: User, inline: bool = False):
     if not file["arrived"]:
         raise ApiError(409, "wrong_status", "The file hasn't finished uploading.")
     return {"url": store.download_link(document, file, inline)}
+
+
+@router.get("/subjects")
+def list_subjects(user: User):
+    return {"subjects": filters.subjects(store.list_documents(user))}
+
+
+# The name is in the body, not the address, so it stays out of logs.
+@router.patch("/subjects")
+def change_subject(body: SubjectChange, user: User):
+    """Rename a subject. Giving it another subject's name merges the two."""
+    documents = store.list_documents(user)
+    others = [d for d in documents if d["subject"].casefold() != body.name.casefold()]
+    if len(others) == len(documents):
+        raise ApiError(404, "not_found", "Subject not found.")
+    store.rename_subject(documents, body.name, known_spelling(body.newName, others))
+    return list_subjects(user)
 
 
 app.include_router(router)

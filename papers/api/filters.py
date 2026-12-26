@@ -10,8 +10,8 @@ BUILT_IN = {
     "status": "status",
     "issue_date": "issueDate",
     "expiry_date": "expiryDate",
+    "subject": "subject",
     "description": "description",
-    "tag": "tag",
     "state": "state",
 }
 
@@ -34,7 +34,7 @@ def visible_fields(record: dict) -> list[dict]:
 def matches_text(record: dict, q: str) -> bool:
     doc_type = record.get("docType") or ""
     texts = [
-        record["name"], record.get("secondaryName"), record["description"], record["tag"],
+        record["name"], record.get("secondaryName"), record["subject"], record["description"], *record["tags"],
         doc_type, doc_type.replace("_", " "),
         *(f["label"] for f in record["files"]),
         *(f["value"] for f in visible_fields(record)),
@@ -46,6 +46,8 @@ def matches(record: dict, field: str, operator: str, wanted: str) -> bool:
     if field == "content_type":
         # A document matches when any of its files does.
         return any(compare(f["contentType"], "text", operator, wanted) for f in record["files"])
+    if field == "tag":
+        return any(compare(tag, "text", operator, wanted) for tag in record["tags"])
     if field in BUILT_IN:
         value, kind = record.get(BUILT_IN[field]), "text"
         # A plain date compares with the day a document was added, not the exact time.
@@ -79,12 +81,23 @@ def _number(text: str) -> float | None:
         return None
 
 
+def subjects(records: list[dict]) -> list[dict]:
+    """Every subject and how many documents it has. A subject exists while a document has it."""
+    found = {}
+    for record in records:
+        if record["subject"]:
+            entry = found.setdefault(record["subject"].casefold(), {"name": record["subject"], "documents": 0})
+            entry["documents"] += 1
+    return [found[key] for key in sorted(found)]
+
+
 def choices(records: list[dict]) -> dict:
     """What the UI can offer in its filter menus."""
     keys = {f["key"] for r in records for f in visible_fields(r)}
     keys |= {key for key in ("issue_date", "expiry_date") if any(r[BUILT_IN[key]] for r in records)}
     return {
         "docTypes": sorted({r["docType"] for r in records if r.get("docType")}),
-        "tags": sorted({r["tag"] for r in records if r["tag"]}),
+        "subjects": [s["name"] for s in subjects(records)],
+        "tags": sorted({tag.casefold(): tag for r in records for tag in r["tags"]}.values(), key=str.casefold),
         "fieldKeys": sorted(keys),
     }

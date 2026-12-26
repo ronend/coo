@@ -196,6 +196,7 @@ Resources:
           Statement:
             - Effect: Allow
               Action:
+                - dynamodb:Query
                 - dynamodb:GetItem
                 - dynamodb:UpdateItem
               Resource: !GetAtt FilesTable.Arn

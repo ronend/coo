@@ -27,6 +27,13 @@ Write both as YYYY-MM-DD, or leave them empty if the document doesn't give them.
 - A date to pay by isn't an expiry date. Give it as a field instead.
 - Don't repeat these two among the fields.
 
+Subject
+- subject is the one entity the document belongs to: usually the person it was issued to or is about, otherwise \
+a company, vehicle, property or pet. It is not the issuer.
+- Write a person as first name then last name, for example "Alex Doe".
+- If a known subject is the same entity, use that name exactly, even if the document writes it differently. \
+If you can't tell whose it is, leave it empty.
+
 Names
 - secondary_name is short and specific: what the document is, whose it is, and the date that matters. \
 For example "Ohio driver license, Alex Doe, expires Dec 2030".
@@ -40,15 +47,16 @@ class NotRead(Exception):
     """The model gave no usable answer. The message is for the user."""
 
 
-def ask(content: list[dict]):
+def ask(content: list[dict], subjects: list[str]):
     """One model call. Returns the answer as JSON text, and the token counts."""
+    known = "\n".join(["Known subjects:", *subjects]) if subjects else "There are no known subjects yet."
     # Two retries of 50 seconds still fit in the Lambda's time limit.
     with AnthropicBedrock(aws_region="us-east-1", timeout=50) as client:
         response = client.messages.create(
             model=MODEL,
             max_tokens=8000,
             system=SYSTEM,
-            messages=[{"role": "user", "content": content}],
+            messages=[{"role": "user", "content": [*content, {"type": "text", "text": known}]}],
             output_config={"format": {"type": "json_schema", "schema": SCHEMA}},
         )
     if response.stop_reason == "max_tokens":

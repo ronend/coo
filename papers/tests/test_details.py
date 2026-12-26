@@ -59,6 +59,7 @@ def test_list_shape(call, library):
     assert "fields" not in body["documents"][0]
     assert body["filters"] == {
         "docTypes": ["bank_statement", "passport"],
+        "subjects": [],
         "tags": [],
         "fieldKeys": ["expiry_date", "issuer", "note", "total_amount"],
     }
@@ -89,7 +90,8 @@ def test_saving_unchanged_only_clears_the_check(call, add):
 @pytest.mark.parametrize("change", [
     {"name": ""}, {"name": None}, {"docType": "spaceship"}, {"status": "ready"},
     {"fields": {"expiry_date": "2030-12-02"}}, {"fields": {"date_of_birth": "2030-02-30"}},
-    {"expiryDate": "2030-02-30"}, {"issueDate": "20301201"}, {"state": "lost"}, {"tag": "x" * 51},
+    {"expiryDate": "2030-02-30"}, {"issueDate": "20301201"}, {"state": "lost"}, {"tags": ["x" * 51]},
+    {"tags": [""]}, {"tags": ["a,b"]}, {"tags": [str(n) for n in range(11)]}, {"tags": "car"}, {"tags": None},
     {"fields": {"new_key": "x"}}, {"fields": {"issuer": "x" * 501}},
 ])
 def test_invalid_corrections_change_nothing(call, add, change):
@@ -133,8 +135,8 @@ def test_a_change_made_elsewhere_is_not_overwritten(call, add):
 # --- Properties every document has ---
 
 PROPERTIES = {
-    "name": "Title", "description": "What it is", "docType": "visa", "issueDate": "2026-01-02",
-    "expiryDate": "2027-01-02", "tag": "travel", "state": "archived",
+    "name": "Title", "subject": "Alex Doe", "description": "What it is", "docType": "visa", "issueDate": "2026-01-02",
+    "expiryDate": "2027-01-02", "tags": ["travel", "Work"], "state": "archived",
 }
 
 
@@ -142,7 +144,7 @@ def test_new_document_has_every_property(call):
     file = {"fileName": "a.pdf", "contentType": "application/pdf", "size": 1}
     document = call("POST", "/documents", {"name": "Mine", "files": [file]})[1]["document"]
     assert {k: document[k] for k in PROPERTIES} == {
-        "name": "Mine", "description": "", "docType": None, "issueDate": "", "expiryDate": "", "tag": "",
+        "name": "Mine", "subject": "", "description": "", "docType": None, "issueDate": "", "expiryDate": "", "tags": [],
         "state": "current",
     }
     assert "storedFields" not in document
@@ -153,27 +155,48 @@ def test_properties_can_change_at_any_time(call, add, status):
     document_id = add(status=status)
     code, body = call("PATCH", f"/documents/{document_id}", PROPERTIES)
     assert (code, {k: body[k] for k in PROPERTIES}) == (200, PROPERTIES)
-    code, body = call("PATCH", f"/documents/{document_id}", {"expiryDate": "", "tag": "", "state": "current"})
-    assert (body["expiryDate"], body["tag"], body["state"], body["issueDate"]) == ("", "", "current", "2026-01-02")
+    code, body = call("PATCH", f"/documents/{document_id}", {"expiryDate": "", "tags": [], "state": "current"})
+    assert (body["expiryDate"], body["tags"], body["state"], body["issueDate"]) == ("", [], "current", "2026-01-02")
 
 
 def test_filter_by_properties(call, add):
     call("PATCH", f"/documents/{add(name='A')}", PROPERTIES | {"name": "A"})
     add(name="B")
-    for query in ("filter=state:eq:archived", "filter=tag:eq:Travel", "q=travel", "q=what+it",
+    for query in ("filter=state:eq:archived", "filter=tag:eq:Travel", "filter=tag:eq:work", "filter=tag:eq:travel&filter=tag:eq:work", "q=travel", "q=work", "q=alex+doe", "filter=subject:eq:alex+doe", "q=what+it",
                   "filter=expiry_date:gt:2026-12-31", "filter=issue_date:lt:2026-12-31"):
         assert names(call, query) == {"A"}, query
     assert names(call, "filter=state:eq:current") == {"B"}
     assert names(call, "filter=expiry_date:lt:2099-01-01") == {"A"}  # no date isn't an early date
     body = call("GET", "/documents", query="filter=state:eq:current")[1]
-    assert body["filters"] == {"docTypes": ["visa"], "tags": ["travel"], "fieldKeys": ["expiry_date", "issue_date"]}
+    assert body["filters"] == {
+        "docTypes": ["visa"], "subjects": ["Alex Doe"], "tags": ["travel", "Work"],
+        "fieldKeys": ["expiry_date", "issue_date"],
+    }
     assert body["total"] == 2
+
+
+def test_repeated_tags_are_kept_once(call, add):
+    first, second = add(), add()
+    assert call("PATCH", f"/documents/{first}", {"tags": ["Car", " home ", "car"]})[1]["tags"] == ["Car", "home"]
+    call("PATCH", f"/documents/{second}", {"tags": ["HOME"]})
+    assert len(call("GET", "/documents")[1]["filters"]["tags"]) == 2
+
+
+def test_the_single_tag_of_an_older_document_is_kept(call, add):
+    document_id = add()
+    item = store.table.get_item(Key={"userId": "alex", "fileId": document_id})["Item"]
+    del item["tags"]
+    store.table.put_item(Item=item | {"tag": "car"})
+    document = call("GET", f"/documents/{document_id}")[1]
+    assert (document["tags"], "tag" in document) == (["car"], False)
+    assert call("PATCH", f"/documents/{document_id}", {"tags": []})[1]["tags"] == []
+    assert call("GET", f"/documents/{document_id}")[1]["tags"] == []
 
 
 def test_document_read_before_it_had_these_properties(call, add):
     document_id = add(fields=PASSPORT)
     item = store.table.get_item(Key={"userId": "alex", "fileId": document_id})["Item"]
-    for name in ("description", "issueDate", "expiryDate", "tag", "state"):
+    for name in ("subject", "description", "issueDate", "expiryDate", "tags", "state"):
         del item[name]
     store.table.put_item(Item=item | {"summary": "A passport."})
 
@@ -188,3 +211,49 @@ def test_document_read_before_it_had_these_properties(call, add):
     assert call("PATCH", path, {"fields": {"issuer": "US"}})[0] == 200
     document = call("GET", path)[1]
     assert (document["issueDate"], document["expiryDate"]) == ("2020-12-01", "2030-12-01")
+
+
+# --- Subjects ---
+
+@pytest.fixture
+def subjects(call, add):
+    """Sets the subjects of three documents, and lists all of them."""
+    ids = [add(name=str(n)) for n in range(3)]
+    for document_id, subject in zip(ids, ["Alex Doe", "alex doe", "Car"]):
+        assert call("PATCH", f"/documents/{document_id}", {"subject": subject})[0] == 200
+    return ids, lambda: {s["name"]: s["documents"] for s in call("GET", "/subjects")[1]["subjects"]}
+
+
+def test_a_subject_is_created_by_using_it(call, subjects):
+    ids, listed = subjects
+    assert listed() == {"Alex Doe": 2, "Car": 1}
+    assert call("PATCH", f"/documents/{ids[2]}", {"subject": "CAR"})[1]["subject"] == "CAR"  # its only document
+    call("PATCH", f"/documents/{ids[2]}", {"subject": ""})
+    assert listed() == {"Alex Doe": 2}
+    assert call("PATCH", f"/documents/{ids[2]}", {"subject": "x" * 101})[0] == 400
+
+
+def test_rename_merge_and_remove_a_subject(call, subjects):
+    ids, listed = subjects
+    status, body = call("PATCH", "/subjects", {"name": "ALEX DOE", "newName": "Alexandra Doe"})
+    assert (status, body["subjects"][0]) == (200, {"name": "Alexandra Doe", "documents": 2})
+    call("PATCH", "/subjects", {"name": "Alexandra Doe", "newName": "alexandra doe"})
+    assert listed() == {"alexandra doe": 2, "Car": 1}
+    call("PATCH", "/subjects", {"name": "Car", "newName": "Alexandra DOE"})
+    assert listed() == {"alexandra doe": 3}
+    call("PATCH", "/subjects", {"name": "alexandra doe", "newName": ""})
+    assert listed() == {} and len(store.list_documents("alex")) == 3
+
+
+@pytest.mark.parametrize("body, status", [
+    ({"name": "Nobody", "newName": "x"}, 404), ({"name": "", "newName": "x"}, 400), ({"name": "Car"}, 400),
+])
+def test_subject_errors(call, subjects, body, status):
+    assert call("PATCH", "/subjects", body)[0] == status
+
+
+def test_subjects_belong_to_one_user_and_stay_out_of_logs(call, subjects, capsys):
+    assert call("GET", "/subjects", user="sam")[1] == {"subjects": []}
+    assert call("PATCH", "/subjects", {"name": "Car", "newName": "x"}, user="sam")[0] == 404
+    call("PATCH", "/subjects", {"name": "Car", "newName": "Van"})
+    assert "Car" not in capsys.readouterr().out

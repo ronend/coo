@@ -102,7 +102,7 @@ def test_request(call, model):
     assert request["output_config"].keys() == {"format"}  # Haiku 4.5 rejects effort
     assert not {"temperature", "top_p", "top_k", "thinking", "tools"} & request.keys()
     texts = [b["text"] for b in request["messages"][0]["content"] if b["type"] == "text"]
-    assert texts == ["File 1 (front), page 1:", "File 2 (back), page 2:"]
+    assert texts == ["File 1 (front), page 1:", "File 2 (back), page 2:", "There are no known subjects yet."]
 
 
 def test_front_and_back_are_read_once_even_if_events_repeat(call, model):
@@ -225,7 +225,28 @@ def test_properties_are_filled_in(call, model):
     assert (document["description"], document["issueDate"]) == ("A driver license.", "2024-12-01")
     assert document["expiryDate"] == ""  # not a real date
     assert [f["key"] for f in document["fields"]] == ["plate"]
-    assert (document["tag"], document["state"]) == ("", "current")
+    assert (document["tags"], document["state"]) == ([], "current")
+
+
+def test_subject_reuses_a_known_one(call, add, model):
+    add(subject="Alex Doe")
+    add(subject="Someone else's", user="sam")
+    model.answer["subject"] = "ALEX  DOE"
+    document_id, files = create(call, FRONT)
+    arrive(document_id, *files, body=picture())
+    assert get(call, document_id)["subject"] == "Alex Doe"
+    assert model.requests[0]["messages"][0]["content"][-1]["text"] == "Known subjects:\nAlex Doe"
+
+
+def test_renamed_subject_survives_reading_again(call, model, invoked):
+    model.answer["subject"] = "Alexander Doe"
+    document_id, (front, back) = create(call, FRONT, BACK)
+    arrive(document_id, front, back, body=picture())
+    assert call("PATCH", "/subjects", {"name": "Alexander Doe", "newName": "Alex"})[0] == 200
+    call("DELETE", f"/documents/{document_id}/files/{back}")
+    run(invoked)
+    document = get(call, document_id)
+    assert (document["status"], document["subject"]) == ("ready", "Alex")
 
 
 def test_changes_made_while_being_read_are_kept(call, model, monkeypatch):
@@ -233,14 +254,14 @@ def test_changes_made_while_being_read_are_kept(call, model, monkeypatch):
     answer = model.create
 
     def slow(**request):
-        assert call("PATCH", f"/documents/{document_id}", {"expiryDate": "2040-01-01", "tag": "car"})[0] == 200
+        assert call("PATCH", f"/documents/{document_id}", {"expiryDate": "2040-01-01", "tags": ["car"]})[0] == 200
         return answer(**request)
 
     model.create = slow
     model.answer["expiry_date"] = "2030-01-01"
     arrive(document_id, *files, body=picture())
     document = get(call, document_id)
-    assert (document["status"], document["expiryDate"], document["tag"]) == ("ready", "2040-01-01", "car")
+    assert (document["status"], document["expiryDate"], document["tags"]) == ("ready", "2040-01-01", ["car"])
 
 
 def test_edited_date_of_an_older_document_is_kept():
