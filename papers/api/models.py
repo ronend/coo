@@ -15,7 +15,13 @@ ALWAYS_SENSITIVE = {"document_number", "account_number"}  # the same as in extra
 # The properties that can be put on a document's card. Its name is always there.
 MARKABLE = {"subject", "docType", "issueDate", "expiryDate", "tags", "state", "description"}
 
-ContentType = Literal["application/pdf", "image/png", "image/jpeg"]
+# Any type can be stored. AI reads only these, the same as in extraction: PDF, PNG, JPEG and Word.
+READABLE = {
+    "application/pdf", "image/png", "image/jpeg", "application/msword",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+}
+ContentType = Annotated[
+    str, StringConstraints(to_lower=True, max_length=100, pattern=r"^[A-Za-z0-9][A-Za-z0-9.+_-]*/[A-Za-z0-9][A-Za-z0-9.+_-]*$")]
 DocType = Literal[
     "passport", "driver_license", "id_card", "birth_certificate", "visa",
     "insurance", "vehicle_registration", "medical", "invoice", "receipt",

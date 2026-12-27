@@ -14,6 +14,7 @@ info:
     `ready` or `failed`.
 
     **AI reads a document only when asked**, with `readWithAi` or `POST /documents/{documentId}/extract`.
+    It reads PDF, PNG, JPEG and Word files. Files of any other type are stored, and never sent to it.
 
     Another user's document is answered with 404, as if it didn't exist. Requests with unknown
     properties are refused with 400.
@@ -183,7 +184,7 @@ paths:
       tags: [Documents]
       summary: Read a document with AI
       description: |
-        For a document that `failed` or is `unread`, at most 3 times. AI reads all its files. Fields the user
+        For a document that `failed` or is `unread`, at most 3 times. AI reads all its files of the types it can. Fields the user
         added or corrected are kept. The answer comes at once, with the status `processing`.
       responses:
         '202': { $ref: '#/components/responses/Document' }
@@ -322,7 +323,7 @@ paths:
       parameters:
         - name: inline
           in: query
-          description: A link to show the file in the browser, rather than to save it.
+          description: A link to show the file in the browser, rather than to save it. Only for PDF and pictures; other types are always saved.
           schema: { type: boolean, default: false }
       responses:
         '200':
@@ -562,7 +563,7 @@ components:
           type: array
           description: What is on the document's card, written as `item` in `Mark`.
           items: { type: string }
-        unread: { type: boolean, description: True when it is `ready` but has files AI hasn't read. }
+        unread: { type: boolean, description: True when it is `ready` but has files that AI can read and hasn't. }
         extraction:
           description: About the last reading; null if AI never read it.
           oneOf: [{ $ref: '#/components/schemas/Extraction' }, { type: 'null' }]
@@ -668,7 +669,11 @@ components:
         message: { type: string }
 
     # --- Shared ---
-    ContentType: { type: string, enum: [application/pdf, image/png, image/jpeg] }
+    ContentType:
+      type: string
+      maxLength: 100
+      pattern: '^[A-Za-z0-9][A-Za-z0-9.+_-]*/[A-Za-z0-9][A-Za-z0-9.+_-]*$'
+      description: Any type can be stored; use application/octet-stream if it isn't known. AI reads only PDF, PNG, JPEG and Word (.doc, .docx).
     FieldType: { type: string, enum: [text, date, number] }
     State: { type: string, enum: [current, archived] }
     DocType:

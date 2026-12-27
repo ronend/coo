@@ -1,4 +1,29 @@
-import type { PaperDocument, Status } from './api';
+import type { DocumentFile, PaperDocument, Status } from './api';
+
+/** The files AI can read. Any other type can be stored, but is never sent to it. */
+const READABLE: Record<string, string> = {
+  pdf: 'application/pdf',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+};
+/** The pictures every browser can show, and that the API gives a link to show for. */
+const PICTURES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif', 'image/bmp'];
+
+const ending = (name: string) => /\.(\w{1,10})$/.exec(name)?.[1].toLowerCase() ?? '';
+
+/** A file's type. Browsers know it only for programs installed on the computer, so look at the name first. */
+export function contentType(file: File): string {
+  const known = READABLE[ending(file.name)];
+  return known ?? (/^[\w.+-]+\/[\w.+-]+$/.test(file.type) ? file.type : 'application/octet-stream');
+}
+export const isReadable = (file: File) => Object.values(READABLE).includes(contentType(file));
+export const isPdf = (file: DocumentFile) => file.contentType === 'application/pdf';
+export const isPicture = (file: DocumentFile) => PICTURES.includes(file.contentType);
+/** "DOCX", or nothing if the file's name doesn't say. */
+export const extension = (file: DocumentFile) => ending(file.originalFileName).toUpperCase();
 
 export const DOC_TYPES = [
   'passport', 'driver_license', 'id_card', 'birth_certificate', 'visa', 'insurance',

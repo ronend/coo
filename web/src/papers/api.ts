@@ -1,4 +1,5 @@
 import { request } from '../http';
+import { contentType } from './format';
 
 export type Status = 'uploading' | 'processing' | 'ready' | 'failed';
 
@@ -18,6 +19,7 @@ export interface Field {
 export interface DocumentFile {
   fileId: string;
   label: string;
+  originalFileName: string;
   contentType: string;
   arrived: boolean;
 }
@@ -45,7 +47,7 @@ export interface PaperDocument {
   /** How much was read; null if the document never was. */
   extraction: { pages: number; pagesRead: number } | null;
   files: DocumentFile[];
-  /** Ready, but AI hasn't read all its files because the user didn't ask for it. */
+  /** Ready, but AI hasn't read all the files it can, because the user didn't ask for it. */
   unread: boolean;
 }
 
@@ -107,7 +109,7 @@ const json = (method: string, body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 });
 const describe = (files: NewFile[]) =>
-  files.map(({ file, label }) => ({ fileName: file.name, contentType: file.type, size: file.size, label }));
+  files.map(({ file, label }) => ({ fileName: file.name, contentType: contentType(file), size: file.size, label }));
 
 /** True while the page should keep asking for news. */
 export const isWaiting = (d: PaperDocument) =>

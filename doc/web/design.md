@@ -15,7 +15,7 @@ Browser ── CloudFront ──┬── /*             → S3 web bucket (stat
 
 | Part | Choice |
 | --- | --- |
-| UI | React, Vite, TypeScript, plain CSS. No other runtime libraries |
+| UI | React, Vite, TypeScript, plain CSS. One other runtime library, pdf.js, for PDF thumbnails and search; it loads only when there is a PDF to show |
 | Hosting | A private S3 bucket behind CloudFront |
 | Infrastructure | AWS SAM, one stack (`coo-web`), `us-east-1` |
 
@@ -56,9 +56,9 @@ Car insurance                                        Reading…
 ```
 
 - **Upload** opens a small dialog: the document's name, filled in from the first file's name, and a drop zone for one or more files. Each file can have a label, such as "front" or "back". The dialog says that several files make one document. It shows progress and closes when done; if any file fails, nothing is kept.
-- "Extract fields with AI" is a checkbox in the dialog, off by default, also when adding files. Without it, nothing is sent to the model. A document with files that weren't read says so, and offers the same action once unlocked.
+- "Extract fields with AI" is a checkbox in the dialog, off by default, also when adding files. Without it, nothing is sent to the model. Any type of file can be uploaded, but AI reads only PDF, PNG, JPEG and Word: the dialog says when it will skip a file, and the checkbox is off when it can't read any. A document with files that weren't read says so, and offers the same action once unlocked.
 - Each row is one document. It shows the name, the number of files if there are several, the second name, subject, tags and expiry date in muted text, type, date and reading status ("Reading…", or "No details" with "Try again").
-- Every document is listed and opens with its preview, even if AI hasn't read it or couldn't. Its page then shows the reason and the document, without a values panel.
+- Every document is listed and opens with its thumbnails, even if AI hasn't read it or couldn't. Its page then shows the reason and the document, without a values panel.
 - The list shows current documents. The Status filter shows archived ones, or both.
 - Each row has a checkbox, and "Select all" above the list selects every document shown. With any selected, that line offers a box that adds tags, separated by commas, and the buttons Mark and Archive. Documents keep the tags they have. When all the selected ones are marked, the button is Unmark; when all are archived, it is Make current. Mark is off while an archived one is selected. Documents that a filter hides are never changed.
 - Filters are kept in the URL.
@@ -70,7 +70,7 @@ Car insurance                                        Reading…
             US passport, Alex Doe, expires Dec 2030
 ┌───────────────────────┐   [ Find a value…             ]
 │                       │   Passport number   •••• 4492   [Show] ★ ⧉
-│    document preview   │   Date of expiry    Dec 1, 2030            ☆ ⧉
+│       thumbnail       │   Date of expiry    Dec 1, 2030            ☆ ⧉
 │                       │   Nationality       United States          ☆ ⧉
 └───────────────────────┘   Read by AI. Check against the document.
 ```
@@ -84,10 +84,10 @@ Car insurance                                        Reading…
 - Clearing a value removes the field. A corrected value is marked "Edited".
 - Values with `check` set show "Check this" beside them. Correcting the value clears it, and so does "It's right".
 - Sensitive values show only their last four characters until "Show" is pressed. Values shorter than eight characters show dots only. A hidden value must be shown before it can be changed.
-- The preview uses the browser's own image and PDF display. "Open" shows it in a new tab.
-- **Full screen.** Clicking a preview opens the file over the whole screen. A picture starts fitted; the buttons, + and −, a pinch, Ctrl and the wheel, or a double-click zoom up to 800%, and dragging moves it. A PDF uses the browser's own viewer, which has pages, scrolling and zoom, so no PDF library is needed. On touch screens a PDF opens in a new tab instead, because phones show only its first page inside a page.
-- With several files, their previews are stacked in order, each under its label. Each file has its own Download, Open and Remove, and its label can be edited.
-- On phones, the values come first and the previews sit below.
+- **Thumbnails.** Each file is a small picture that opens it: the picture itself, or a PDF's first page. Any other type, or a file that can't be drawn, shows a plain document icon with its extension. PDFs and pictures also have "Open in a new tab".
+- **Full screen.** Clicking a thumbnail or icon opens the file over the whole screen. A picture starts fitted; the buttons, + and −, a pinch, Ctrl and the wheel, or a double-click zoom up to 800%, and dragging moves it. A PDF shows all its pages, with zoom and a search box: it highlights every match and counts them, Enter and Shift+Enter go to the next and previous one, and Ctrl or ⌘ F goes to the box. A scan has no text, and the search says so. Other types, Word included, can't be shown, so the window offers Download.
+- With several files, their thumbnails are in order, each under its label. Each file has its own Download, Open and Remove, and its label can be edited.
+- On phones, the values come first and the thumbnails sit below.
 - Delete asks for confirmation.
 
 **Subjects** (`?page=subjects`). A list of every subject with its number of documents. The name opens the subject's page. Rename changes it on all of them, and asks first if the new name is another subject, because that merges the two. Remove asks first, and keeps the documents. A new subject is made by typing it on a document.
@@ -127,7 +127,7 @@ The sign-in return address is the page's own address (`window.location.origin`),
 ```
 web/
 ├── src/          App.tsx  SignIn.tsx  auth.ts  http.ts  url.ts  styles.css
-├── src/papers/   DocumentList.tsx  BulkActions.tsx  DocumentView.tsx  Upload.tsx  Editable.tsx  Properties.tsx  Subjects.tsx  SubjectPage.tsx  AddField.tsx  Icons.tsx  Viewer.tsx  api.ts  format.ts  lock.ts
+├── src/papers/   DocumentList.tsx  BulkActions.tsx  DocumentView.tsx  Upload.tsx  FileView.tsx  Screen.tsx  PdfView.tsx  pdf.ts  Editable.tsx  Properties.tsx  Subjects.tsx  SubjectPage.tsx  AddField.tsx  Icons.tsx  Viewer.tsx  api.ts  format.ts  lock.ts
 └── iac/          template.yaml  samconfig.toml
 ```
 

@@ -15,7 +15,7 @@ Design brief for Claude Code. `papers` is a small service that stores files secu
 
 **Users.** A few people, added by the administrator. Each sees only their own files.
 
-**Size.** Up to 5 users with about 100 files each. PDF, PNG and JPEG; 40 MB per file.
+**Size.** Up to 5 users with about 100 files each. Any type of file, 40 MB each. AI reads only PDF, PNG, JPEG and Word (`.doc`, `.docx`); other types are stored and never sent to it.
 
 **Cost target.** Almost zero: under $1 a month to run, plus a few cents at most, once per document, for AI. Don't add anything with a fixed monthly fee.
 
@@ -129,7 +129,9 @@ JSON under `/api/papers`; the routes below leave that prefix out. The API receiv
 | `GET /subjects` | `{subjects: [{name, documents}]}`, with the number of documents of each |
 | `PATCH /subjects` | Rename a subject on all its documents. Body `{name, newName}`. The name of another subject merges the two; an empty `newName` removes the subject and keeps the documents |
 
-**File names.** Downloads are named after the document, not the uploaded file: `Driver license.jpg`, or `Driver license - front.jpg` when the file has a label. Without labels, several files are numbered. Renaming the document or a label changes the names of later downloads. The S3 keys are ids only.
+**File types.** `contentType` can be any type. A link with `inline=true` shows only PDFs and common pictures; every other type is saved instead, because a web page or an SVG could run a script.
+
+**File names.** Downloads are named after the document, not the uploaded file, and keep its extension: `Driver license.jpg`, or `Driver license - front.jpg` when the file has a label. Without labels, several files are numbered. Renaming the document or a label changes the names of later downloads. The S3 keys are ids only.
 
 **Reading is a choice.** `POST /documents` and `POST /documents/{id}/files` take `readWithAi`, false if left out. Nothing is sent to the model without it. A reading always covers all of the document's files. `unread` in a document is true when it is `ready` but has files AI hasn't read; `extraction` is null if it never read any.
 
@@ -172,6 +174,8 @@ The Lambda reads all of the user's records and filters them in code. At 100 file
 | PDF with a text layer, up to 10 MB | The PDF itself, for exact characters |
 | Scanned or larger PDF | Each page as an image |
 | PNG, JPEG | The image |
+| Word, `.docx` or `.doc` | Its text, without its pictures. Every 3,000 characters count as one page |
+| Anything else | Nothing. A document with no readable file becomes `ready` without a model call |
 
 - Check the file's first bytes against its declared type before anything else. If they don't match, set `failed`.
 - Read only the first 10 pages of the document, counted across its files; an image is one page. `page` in a field counts the same way. Record `pages` and `pagesRead`, and let the UI say so when a document is longer.
@@ -194,7 +198,8 @@ fields[]         key, label, value, type (text | date | number), sensitive, page
 
 **Prompt rules**
 
-- Extract every value a person might want to copy, up to 100.
+- Extract only the key details, most important first: values that identify the document or who and what it is about, and ones the owner would look up later or need for a form, payment, claim or call. Usually 3 to 12, never more than 20.
+- Leave out the rest of what is printed, such as line items, transactions, subtotals, form numbers, barcodes, legal text and the issuer's general contact details, and any value whose meaning isn't clear.
 - Copy values exactly as printed. The one exception is dates, written as `YYYY-MM-DD`.
 - Leave out a value that can't be read clearly. Never guess.
 - Use these keys where they fit, so filters work across documents: `person_name`, `issuer`, `document_number`, `date_of_birth`, `address`, `total_amount`, `account_number`, `policy_number`, `plate`, `vin`. Otherwise use a short snake_case key.
@@ -206,7 +211,7 @@ fields[]         key, label, value, type (text | date | number), sensitive, page
 **After the call**
 
 - Check the stop reason before reading the output. A refusal, cut-off output or schema failure sets `failed` with a plain message. On Bedrock, a schema failure arrives as a 400 error.
-- Validate again in code: drop dates that aren't real, limit value length to 500 characters, and force `sensitive` on for `document_number` and `account_number`.
+- Validate again in code: keep the first 20 fields, drop dates that aren't real, limit value length to 500 characters, and force `sensitive` on for `document_number` and `account_number`.
 - For a PDF with a text layer, look for each whole value in that text, ignoring spaces and case. Set `check: true` on any that isn't there. Skip dates, which are rewritten. This catches misreads without a second model call.
 - Rely on the SDK's built-in retries. Don't write a retry loop.
 
@@ -286,7 +291,7 @@ It runs on a push to `main` that changes `papers/**`, or by hand, and uses the G
 ```
 papers/
 ├── api/        app.py  models.py  filters.py  store.py
-├── extract/    handler.py  prepare.py  prompt.py  schema.py
+├── extract/    handler.py  prepare.py  word.py  prompt.py  schema.py
 ├── iac/        template.yaml  samconfig.toml
 ├── tests/
 └── openapi.yaml

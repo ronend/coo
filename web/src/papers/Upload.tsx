@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type DragEvent, type FormEvent } from 'react';
 import { addFiles, createDocument, type NewFile } from './api';
+import { isReadable } from './format';
 
-const TYPES = ['application/pdf', 'image/png', 'image/jpeg'];
 const MAX_BYTES = 40 * 1024 * 1024;
 const MAX_FILES = 10;
 
@@ -24,12 +24,14 @@ export function Upload({ documentId, room = MAX_FILES, onClose, onDone }: Props)
   const [error, setError] = useState('');
   const [over, setOver] = useState(false);
   const busy = progress !== undefined;
+  const unreadable = files.filter(({ file }) => !isReadable(file)).length;
+  const nothingToRead = files.length > 0 && unreadable === files.length;
+  const read = readWithAi && !nothingToRead;
 
   useEffect(() => dialog.current?.showModal(), []);
 
   function choose(chosen: File[]) {
     if (chosen.length === 0 || busy) return;
-    if (chosen.some((f) => !TYPES.includes(f.type))) return setError('Choose PDF, PNG or JPEG files.');
     if (chosen.some((f) => f.size > MAX_BYTES)) return setError('Each file can be up to 40 MB.');
     if (chosen.some((f) => f.size === 0)) return setError('One of these files is empty.');
     if (files.length + chosen.length > room) return setError('A document can have up to 10 files.');
@@ -52,8 +54,8 @@ export function Upload({ documentId, room = MAX_FILES, onClose, onDone }: Props)
     stop.current = new AbortController();
     try {
       const { signal } = stop.current;
-      if (documentId) await addFiles(documentId, files, readWithAi, setProgress, signal);
-      else await createDocument(name, files, readWithAi, setProgress, signal);
+      if (documentId) await addFiles(documentId, files, read, setProgress, signal);
+      else await createDocument(name, files, read, setProgress, signal);
       onDone();
       dialog.current?.close();
     } catch (e) {
@@ -110,11 +112,11 @@ export function Upload({ documentId, room = MAX_FILES, onClose, onDone }: Props)
           onDrop={drop}
         >
           <input
-            type="file" multiple className="hidden-input" accept={TYPES.join()} disabled={busy}
+            type="file" multiple className="hidden-input" disabled={busy}
             onChange={(e) => { choose([...(e.target.files ?? [])]); e.target.value = ''; }}
           />
           <strong>{files.length ? 'Add another file' : 'Choose files, or drop them here'}</strong>
-          {files.length === 0 && <span className="muted">PDF, PNG or JPEG, up to 40 MB each</span>}
+          {files.length === 0 && <span className="muted">Any type of file, up to 40 MB each</span>}
         </label>
         {!documentId && (
           <p className="muted">
@@ -125,13 +127,15 @@ export function Upload({ documentId, room = MAX_FILES, onClose, onDone }: Props)
         )}
         <label className="check">
           <input
-            type="checkbox" checked={readWithAi} disabled={busy} aria-describedby="read-note"
+            type="checkbox" checked={read} disabled={busy || nothingToRead} aria-describedby="read-note"
             onChange={(e) => setReadWithAi(e.target.checked)}
           />
           Extract fields with AI
         </label>
         <p id="read-note" className="muted note">
-          {documentId ? 'AI reads all the files of this document, not only the new ones.' : 'You can also do this later.'}
+          {unreadable > 0
+            ? `AI reads only PDF, PNG, JPEG and Word files${nothingToRead ? '.' : ', and skips the others.'}`
+            : documentId ? 'AI reads all the files of this document, not only the new ones.' : 'You can also do this later.'}
         </p>
         {busy && <progress max={100} value={progress} aria-label="Upload progress" />}
         {error && <p role="alert" className="bad">{error}</p>}

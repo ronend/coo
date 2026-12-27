@@ -1,5 +1,7 @@
 import base64
 import io
+import zipfile
+from pathlib import Path
 
 import anthropic
 import boto3
@@ -13,10 +15,15 @@ import models
 import prepare
 import schema
 import store
+import word
 from conftest import field
-from test_documents import BACK, FRONT, PDF, arrive, create, old  # noqa: F401
+from test_documents import BACK, FRONT, PDF, ZIP, arrive, create, old  # noqa: F401
 
 PNG = {"fileName": "a.png", "contentType": "image/png", "size": 10}
+DOC = {"fileName": "a.doc", "contentType": "application/msword", "size": 10}
+DOCX = {"fileName": "a.docx", "size": 10,
+        "contentType": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}
+OLD_WORD = (Path(__file__).parent / "letter.doc").read_bytes()  # made up, and saved by macOS's textutil
 
 
 def picture(kind="JPEG", size=(300, 200), **options):
@@ -53,6 +60,21 @@ def scanned_pdf(pages=1):
     output = io.BytesIO()
     first.save(output, "PDF", save_all=True, append_images=rest)
     return output.getvalue()
+
+
+def docx(body, **parts):
+    """A Word file with this XML in its body."""
+    names = "xmlns:w='http://schemas.openxmlformats.org/wordprocessingml/2006/main' " \
+            "xmlns:mc='http://schemas.openxmlformats.org/markup-compatibility/2006'"
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, xml in {"document": body, **parts}.items():
+            archive.writestr(f"word/{name}.xml", f"<w:document {names}>{xml}</w:document>")
+    return output.getvalue()
+
+
+def paragraph(text):
+    return f"<w:p><w:r><w:t>{text}</w:t></w:r></w:p>"
 
 
 def value(key="note", text="x", **changes):
@@ -397,6 +419,104 @@ def test_transparent_picture_gets_a_white_background():
     assert image.getpixel((5, 5)) == (255, 255, 255)
 
 
+def texts(request):
+    return [b["text"] for b in request["messages"][0]["content"] if b["type"] == "text"]
+
+
+@pytest.mark.parametrize("file, body", [(DOCX, docx(paragraph("Policy AB-123"))), (DOC, OLD_WORD)])
+def test_word_files_are_read_as_text(call, model, file, body):
+    model.answer["fields"] = [value("policy_number", "AB-123"), value("other", "ZZ-9")]
+    document_id, files = create(call, file)
+    arrive(document_id, *files, body=body)
+    document = get(call, document_id)
+    assert (document["status"], document["error"]) == ("ready", None)
+    assert [f["check"] for f in document["fields"]] == [False, True]
+    assert texts(model.requests[0])[0] == "File 1, page 1:" and "Policy AB-123" in texts(model.requests[0])[1]
+    assert sent(model) == []
+
+
+def test_text_of_a_new_word_file():
+    body = (
+        "<w:p><w:r><w:t>Name</w:t><w:tab/><w:t>Alex</w:t></w:r><w:del><w:r><w:delText>gone</w:delText></w:r></w:del></w:p>"
+        "<mc:AlternateContent><mc:Choice>" + paragraph("Box") + "</mc:Choice><mc:Fallback>" + paragraph("Box") + "</mc:Fallback></mc:AlternateContent>")
+    data = docx(body, header1=paragraph("Top"), footer1=paragraph("End"))
+    assert word.docx_text(data) == "Top\n\nName\tAlex\nBox\n\nEnd\n"
+
+
+def test_text_of_an_old_word_file():
+    text = word.doc_text(OLD_WORD)
+    assert text.splitlines()[:3] == ["Example Insurance", "Policy AB-123", "Zoë pays €20 to Łukasz"]
+
+
+@pytest.mark.parametrize("kind, data", [
+    (DOCX, docx("")), (DOCX, b"PK\x03\x04 not a zip"), (DOCX, docx("<w:p>") + b"x"),
+    (DOCX, docx(paragraph("a")).replace(b"word/document.xml", b"word/somethin.xml")),
+    (DOCX, OLD_WORD), (DOC, OLD_WORD[:600]), (DOC, OLD_WORD[:8] + bytes(2000)), (DOC, docx(paragraph("a"))),
+])
+def test_a_bad_word_file_has_a_plain_message(kind, data):
+    with pytest.raises(prepare.Unreadable):
+        prepare.prepare([("", kind["contentType"], data)])
+
+
+def test_word_files_that_expand_are_refused(monkeypatch):
+    with pytest.raises(ValueError):
+        word._xml_text(b"<!DOCTYPE a [<!ENTITY b 'c'>]><a>&b;</a>")
+    monkeypatch.setattr(word, "MAX_XML", 1000)
+    with pytest.raises(ValueError):
+        word.docx_text(docx(paragraph("a" * 2000)))
+
+
+def test_a_long_word_file_is_cut_like_other_documents():
+    data = docx(paragraph("x" * prepare.WORD_PAGE * 12))
+    result = prepare.prepare([("", "image/jpeg", picture()), ("", DOCX["contentType"], data)])
+    assert (result.pages, len(result.texts)) == (13, 10)
+
+
+# --- Files AI can't read ---
+
+def test_types_ai_reads_match_the_api():
+    assert set(prepare.SIGNATURES) == models.READABLE
+
+
+def test_other_types_are_stored_and_never_sent(call, model, invoked):
+    document_id, files = create(call, ZIP, ZIP)
+    arrive(document_id, *files)
+    document = get(call, document_id)
+    assert (document["status"], document["unread"], document["extraction"]) == ("ready", False, None)
+    assert call("POST", f"/documents/{document_id}/extract")[0] == 409
+    assert model.requests == [] and invoked == []
+
+
+def test_only_the_readable_files_of_a_document_are_sent(call, model, invoked):
+    document_id, (archive, front) = create(call, ZIP, FRONT)
+    arrive(document_id, archive, body=b"secret")
+    assert model.requests == []
+    arrive(document_id, front, body=picture())
+    assert sent(model) == ["image"] and texts(model.requests[0])[0] == "File 2 (front), page 1:"
+    # Another one changes nothing about what was read, and neither does removing it.
+    new = call("POST", f"/documents/{document_id}/files", {"files": [ZIP], "readWithAi": True})[1]["uploads"][0]["fileId"]
+    arrive(document_id, new)
+    assert (get(call, document_id)["status"], get(call, document_id)["unread"]) == ("ready", False)
+    call("DELETE", f"/documents/{document_id}/files/{new}")
+    # Without its only readable file, there is nothing to read again.
+    document = call("DELETE", f"/documents/{document_id}/files/{front}")[1]
+    assert (document["status"], document["unread"], document["docType"]) == ("ready", False, "driver_license")
+    assert len(model.requests) == 1 and invoked == []
+
+
+def test_trying_again_without_a_readable_file_ends_as_ready(call, model, invoked):
+    document_id, (archive, _) = create(call, ZIP, FRONT)
+    arrive(document_id, archive)
+    item = store.table.get_item(Key={"userId": "alex", "fileId": document_id})["Item"]
+    for file in item["files"].values():
+        file["addedAt"] = "2020-01-01T00:00:00Z"
+    store.table.put_item(Item=item)
+    assert get(call, document_id)["status"] == "failed"
+    call("POST", f"/documents/{document_id}/extract")
+    run(invoked)
+    assert (get(call, document_id)["status"], model.requests) == ("ready", [])
+
+
 # --- Checking the answer ---
 
 def test_document_types_match_the_api():
@@ -416,6 +536,11 @@ def test_clean_fields():
     ]
     assert fields[0]["sensitive"] and not fields[1]["sensitive"]
     assert fields[1]["page"] == 2 and len(fields[3]["value"]) == 500
+
+
+def test_only_the_first_fields_are_kept():
+    found = [value(f"key_{n}", str(n)) for n in range(schema.MAX_FIELDS + 5)]
+    assert [f["value"] for f in schema.clean_fields(found, [None])] == [str(n) for n in range(20)]
 
 
 def test_value_missing_from_the_text_is_marked():

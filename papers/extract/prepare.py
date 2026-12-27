@@ -2,11 +2,14 @@
 
 import base64
 import io
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 import pypdfium2 as pdfium
 from PIL import Image, ImageOps
+
+from word import doc_text, docx_text
 
 MAX_PAGES = 10
 LONG_SIDE = 1568  # Haiku 4.5 shrinks anything larger
@@ -15,7 +18,17 @@ PDF_BYTES = 10_000_000
 # Bedrock takes 20 MB in all and 5 MB per image, both after base64, which adds a third.
 TOTAL_BYTES = 14_000_000
 PAGE_BYTES = 400_000  # kept free for each page still to come
-SIGNATURES = {"application/pdf": b"%PDF-", "image/png": b"\x89PNG\r\n\x1a\n", "image/jpeg": b"\xff\xd8\xff"}
+WORD_PAGE = 3000  # characters. A Word file has no pages of its own, so its text is divided.
+WORD = {
+    "application/msword": doc_text,
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": docx_text,
+}
+# The only types that are ever sent to the model, and how each file starts.
+SIGNATURES = {
+    "application/pdf": b"%PDF-", "image/png": b"\x89PNG\r\n\x1a\n", "image/jpeg": b"\xff\xd8\xff",
+    "application/msword": b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": b"PK\x03\x04",
+}
 
 # So a small file can't expand to fill memory. A JPEG can be twice as large, as it is made smaller while decoding.
 Image.MAX_IMAGE_PIXELS = 50_000_000
@@ -45,16 +58,20 @@ class Prepared:
         self.texts.append(None)
 
 
-def prepare(files: Iterable[tuple[str, str, bytes]]) -> Prepared:
-    """Takes each file's label, type and bytes, in order."""
+def prepare(files: Iterable[tuple[str, str, bytes | None]]) -> Prepared:
+    """Takes each file's label, type and bytes, in order. The bytes are None for a file AI can't read."""
     result = Prepared()
     for number, (label, content_type, data) in enumerate(files, 1):
         title = f"File {number}" + (f" ({label})" if label else "")
+        if data is None:
+            continue
         if not data.startswith(SIGNATURES[content_type]):
             raise Unreadable(f"{title} isn't the type of file its name says.")
         try:
             if content_type == "application/pdf":
                 _add_pdf(result, title, data)
+            elif content_type in WORD:
+                _add_word(result, title, WORD[content_type](data))
             else:
                 _add_picture(result, title, data)
         except (pdfium.PdfiumError, OSError, SyntaxError, ValueError, Image.DecompressionBombError) as error:
@@ -66,6 +83,18 @@ def _introduce(result: Prepared, title: str, pages: int) -> None:
     first = len(result.texts) + 1
     where = f"page {first}" if pages == 1 else f"pages {first} to {first + pages - 1}"
     result.content.append({"type": "text", "text": f"{title}, {where}:"})
+
+
+def _add_word(result: Prepared, title: str, text: str) -> None:
+    text = re.sub(r"\n\s*\n", "\n\n", text).strip()
+    if not text:
+        raise Unreadable(f"{title} has no text to read. If it is a scan, save it as a PDF.")
+    pages = [text[i:i + WORD_PAGE] for i in range(0, len(text), WORD_PAGE)]
+    result.pages += len(pages)
+    for page in pages[:result.room()]:
+        _introduce(result, title, 1)
+        result.content.append({"type": "text", "text": page})
+        result.texts.append(page)
 
 
 def _add_picture(result: Prepared, title: str, data: bytes) -> None:

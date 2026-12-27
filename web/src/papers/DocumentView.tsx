@@ -1,17 +1,17 @@
 import { useEffect, useMemo, useState } from 'react';
 import { go, useParams, withParams } from '../url';
 import {
-  addField, correctDocument, deleteDocument, deleteFile, getDocument, getLink, isWaiting, labelFile, markItem, readAgain,
-  type Changes, type DocumentDetails, type DocumentFile, type Field, type NewField,
+  addField, correctDocument, deleteDocument, getDocument, isWaiting, markItem, readAgain,
+  type Changes, type DocumentDetails, type Field, type NewField,
 } from './api';
 import { AddField } from './AddField';
 import { Editable } from './Editable';
+import { FileView } from './FileView';
 import { day, masked, statusText } from './format';
 import { CopyButton, Mark, Padlock } from './Icons';
 import { LockContext, useUnlocked } from './lock';
 import { Properties } from './Properties';
 import { Upload } from './Upload';
-import { Viewer } from './Viewer';
 
 const MAX_FILES = 10;
 const back = () => go(withParams({ document: '' }));
@@ -84,7 +84,7 @@ export function DocumentView({ id }: { id: string }) {
   const { files, status, extraction } = document;
   // A document that was read before keeps its details if reading it again fails.
   const neverRead = document.unread && extraction === null;
-  const hasDetails = (status === 'ready' && !neverRead) || (status === 'failed' && extraction !== null);
+  const hasDetails = extraction !== null && (status === 'ready' || status === 'failed');
   const showValues = hasDetails || (status !== 'processing' && (unlocked || document.fields.length > 0));
   const previews = (
     <div className="previews">
@@ -253,97 +253,5 @@ function Value({ field, marked, onSave, onMark }: ValueProps) {
       </div>
       {error && <p role="alert" className="bad">{error}</p>}
     </li>
-  );
-}
-
-interface FileProps {
-  document: DocumentDetails;
-  file: DocumentFile;
-  index: number;
-  onChange: (document: DocumentDetails) => void;
-}
-
-function FileView({ document, file, index, onChange }: FileProps) {
-  const [url, setUrl] = useState('');
-  const [error, setError] = useState('');
-  const unlocked = useUnlocked();
-  const [viewing, setViewing] = useState(''); // the link, while the file fills the screen
-  const { documentId } = document;
-  const pdf = file.contentType === 'application/pdf';
-  const { fileId, arrived } = file;
-  const several = document.files.length > 1;
-  const title = file.label || (several ? `File ${index + 1}` : '');
-  const about = title || 'file'; // tells the buttons of several files apart
-
-  useEffect(() => {
-    if (arrived) getLink(documentId, fileId, true).then(setUrl, (e: Error) => setError(e.message));
-  }, [documentId, fileId, arrived]);
-
-  const attempt = (action: () => Promise<void>) => {
-    setError('');
-    action().catch((e: Error) => setError(e.message));
-  };
-
-  // Links last five minutes, so get a new one each time. The tab opens first,
-  // because browsers block tabs that open after waiting.
-  async function open() {
-    const tab = window.open('about:blank');
-    if (tab) tab.opener = null;
-    try {
-      const fresh = await getLink(documentId, fileId, true);
-      if (tab) tab.location.href = fresh;
-      else window.location.assign(fresh);
-    } catch (e) {
-      tab?.close();
-      throw e;
-    }
-  }
-
-  async function view() {
-    // Phones show only a PDF's first page inside a page, but have a good viewer of their own.
-    if (pdf && (window.matchMedia('(pointer: coarse)').matches || !navigator.pdfViewerEnabled)) return open();
-    setViewing(await getLink(documentId, fileId, true));
-  }
-
-  async function remove() {
-    if (window.confirm(`Remove “${about}” from this document?`)) onChange(await deleteFile(documentId, fileId));
-  }
-
-  return (
-    <section aria-label={title || 'Document'} className="preview">
-      <Editable
-        label={`Label of ${about}`} value={file.label} maxLength={50} placeholder="Label, such as front"
-        onSave={async (label) => onChange(await labelFile(documentId, fileId, label))}
-      >
-        {title && <h3>{title}</h3>}
-      </Editable>
-      {!arrived && <p className="muted">Uploading…</p>}
-      {url && (
-        <div className="thumbnail">
-          {pdf
-            ? <iframe src={`${url}#toolbar=0&view=FitH`} title={title || document.name} tabIndex={-1} />
-            : <img src={url} alt={title || document.name} />}
-          <button aria-label={`View ${about} full screen`} title="View full screen" onClick={() => attempt(view)} />
-        </div>
-      )}
-      {viewing && <Viewer url={viewing} title={[document.name, title].filter(Boolean).join(' - ')} pdf={pdf} onClose={() => setViewing('')} />}
-      {error && <p role="alert" className="bad">{error}</p>}
-      {arrived && (
-        <div className="line">
-          <button
-            className="small" aria-label={`Download ${about}`}
-            onClick={() => attempt(async () => window.location.assign(await getLink(documentId, fileId, false)))}
-          >
-            Download
-          </button>
-          <button className="small" aria-label={`Open ${about} in a new tab`} onClick={() => attempt(open)}>
-            Open in a new tab
-          </button>
-          {unlocked && several && document.status !== 'uploading' && (
-            <button className="small danger" aria-label={`Remove ${about}`} onClick={() => attempt(remove)}>Remove</button>
-          )}
-        </div>
-      )}
-    </section>
   );
 }

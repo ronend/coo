@@ -187,8 +187,8 @@ def problems_in(document: dict, files: dict) -> list[str]:
     if len(tags) > 10 or any(not t.strip() or "," in t or len(t) > 50 for t in tags):
         found.append("up to 10 tags, each up to 50 characters and without commas")
     fields = document.get("fields") or []
-    if len(fields) > 100:
-        found.append("over 100 fields")
+    if len(fields) > 20:
+        found.append("over 20 fields: keep only the key details")
     for field in fields:
         label, value = field.get("label", ""), field.get("value", "")
         if field.keys() - {"label", "value", "type", "sensitive", "key"}:

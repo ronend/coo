@@ -61,7 +61,10 @@ in the next batch; use a larger `--count` if a pair may be split.
 - `subject`: the one person, company, vehicle, property or pet it belongs to; not the issuer. Use a name from `known` exactly
   if it is the same one, and one spelling through the whole run. Leave it out if you can't tell.
 - `tags`: only existing ones from `known`, or ones the user asked for. Otherwise leave them out.
-- Fields: every value a person might want to copy, up to 100, each once. For long documents, the ones that matter.
+- Fields: only the key details, most important first, each once. These are values that identify the document or who and
+  what it is about, and ones the owner would look up later or need for a form, payment, claim or call. Usually 3 to 12,
+  never more than 20. Leave out line items, transactions, subtotals, form numbers, barcodes, legal text, the issuer's
+  general contact details, and any value whose meaning isn't clear.
   Copy exactly as printed, in the document's own language. Dates are the exception: `YYYY-MM-DD` with type `date`.
 - Leave out what you can't read clearly, and dates without a day, month and year. **Never guess.** Note them for the user.
 - Keys where they fit: person_name, issuer, document_number, date_of_birth, address, total_amount, account_number,

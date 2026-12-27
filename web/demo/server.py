@@ -12,6 +12,7 @@ import os
 import sys
 import threading
 import time
+import zipfile
 from contextlib import nullcontext
 from email.parser import BytesParser
 from email.policy import HTTP
@@ -51,6 +52,8 @@ import prompt
 import store
 
 FILES = f"https://{BUCKET}.s3.us-east-1.amazonaws.com/"
+WORD = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+ENDINGS = {"image/png": "png", "application/pdf": "pdf", "application/zip": "zip", WORD: "docx"}
 lock = threading.RLock()
 
 
@@ -98,8 +101,35 @@ def picture(title, color, kind="PNG", size=(1200, 760)):
     return output.getvalue()
 
 
+def text_pdf(*pages):
+    """A PDF with real text, to search in. Each page is a list of lines."""
+    kids = " ".join(f"{4 + 2 * i} 0 R" for i in range(len(pages)))
+    objects = ["<</Type/Catalog/Pages 2 0 R>>", f"<</Type/Pages/Kids[{kids}]/Count {len(pages)}>>",
+               "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"]
+    for i, lines in enumerate(pages):
+        text = "BT /F1 16 Tf 28 TL 72 700 Td " + " ".join(f"({line}) Tj T*" for line in lines) + " ET"
+        objects += [f"<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<</Font<</F1 3 0 R>>>>/Contents {5 + 2 * i} 0 R>>",
+                    f"<</Length {len(text)}>>stream\n{text}\nendstream"]
+    data, offsets = "%PDF-1.4\n", []
+    for number, body in enumerate(objects, 1):
+        offsets.append(len(data))
+        data += f"{number} 0 obj{body}endobj\n"
+    table = "".join(f"{offset:010} 00000 n \n" for offset in offsets)
+    size = len(objects) + 1
+    return (f"{data}xref\n0 {size}\n0000000000 65535 f \n{table}"
+            f"trailer<</Size {size}/Root 1 0 R>>\nstartxref\n{len(data)}\n%%EOF").encode()
+
+
+def zipped(**files):
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w") as archive:
+        for name, text in files.items():
+            archive.writestr(name, text)
+    return output.getvalue()
+
+
 def sample(name, files, fields=(), read=True, status="ready", created="2026-12-20", **values):
-    kinds = [{"fileName": "a", "contentType": kind, "size": 9, "label": label} for label, kind, _ in files]
+    kinds = [{"fileName": f"file.{ENDINGS[kind]}", "contentType": kind, "size": 9, "label": label} for label, kind, _ in files]
     document = store.create_document("demo", name, kinds, read)
     for file, (_, _, body) in zip(document["files"], files):
         s3.put_object(Bucket=BUCKET, Key=f"files/demo/{document['documentId']}/{file['fileId']}", Body=body)
@@ -130,11 +160,17 @@ def samples():
     ], docType="driver_license", subject="Alex Doe", secondaryName="Ohio driver license, Alex Doe",
         issueDate="2024-12-01", expiryDate="2028-12-01", tags=["car", "ID"],
         marked={"fields.document_number", "expiryDate", "tags"}, created="2026-12-22")
-    sample("Car insurance", [("", pdf, picture("INSURANCE POLICY", "#80624a", "PDF", (850, 1100)))], [
+    sample("Car insurance", [("", pdf, text_pdf(
+        ["Car insurance policy PL-20931", "Insured: Alex Doe", "Yearly price: $1,234.50"],
+        *[[f"Section {n}", f"What the policy covers, part {n}."] for n in range(1, 9)],
+        ["Claims", "Call 555-0100 and give the policy number."],
+    ))], [
         field("policy_number", "Policy number", "PL-20931"), field("total_amount", "Yearly price", "$1,234.50", "number"),
     ], docType="insurance", subject="Family car", description="Yearly car insurance.", issueDate="2026-03-01",
         expiryDate="2027-03-01", tags=["car"], marked={"fields.policy_number", "fields.total_amount"}, created="2026-12-18")
     sample("Apartment photos", [("", png, picture("LIVING ROOM", "#7a6a8a"))], read=False, tags=["home"], created="2026-12-15")
+    sample("House papers", [("letter", WORD, b"made up"), ("backup", "application/zip", zipped(a="made up"))],
+           read=False, tags=["home"], created="2026-12-14")
     sample("Blurry receipt", [("", png, picture("RECEIPT", "#8a8a8a"))], status="failed",
            error="The AI couldn't read this document.", extraction=None, created="2026-12-12")
     sample("Old rental contract", [("", pdf, picture("CONTRACT", "#4a5a6a", "PDF", (850, 1100)))], docType="contract",

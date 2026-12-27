@@ -12,6 +12,7 @@ import store
 FRONT = {"fileName": "IMG_1.jpg", "contentType": "image/jpeg", "size": 10, "label": "front"}
 BACK = {"fileName": "IMG_2.jpg", "contentType": "image/jpeg", "size": 10, "label": "back"}
 PDF = {"fileName": "scan.pdf", "contentType": "application/pdf", "size": 10}
+ZIP = {"fileName": "all.zip", "contentType": "application/zip", "size": 10}
 
 
 def create(call, *files, name="Driver license", user="alex", read=True):
@@ -71,7 +72,10 @@ def test_empty_name_comes_from_the_first_file(call):
     ({"size": 40 * 1024 * 1024}, 201),
     ({"size": 40 * 1024 * 1024 + 1}, 413),
     ({"size": 0}, 400),
-    ({"contentType": "image/tiff"}, 400),
+    ({"contentType": "image/tiff"}, 201),
+    ({"contentType": ""}, 400),
+    ({"contentType": "text/html\r\nx: y"}, 400),
+    ({"contentType": "text/html; charset=x"}, 400),
     ({"fileName": ""}, 400),
     ({"label": "x" * 51}, 400),
     ({"extra": "x"}, 400),
@@ -163,11 +167,23 @@ def test_downloads_use_the_given_name(call):
     ("passport.PDF", [PDF], "passport.pdf"),
     ("Letter", [PDF, PDF], "Letter - 1.pdf"),
     ("a/b:c", [PDF], "a-b-c.pdf"),
+    ("Backup", [ZIP], "Backup.zip"),
+    ("backup.ZIP", [ZIP], "backup.zip"),
+    ("Notes", [ZIP | {"fileName": "README"}], "Notes"),
 ])
 def test_file_name(call, name, files, expected):
     document_id, _ = create(call, *files, name=name)
     document = store.get_document("alex", document_id)
     assert store.file_name(document, document["files"][0]) == expected
+
+
+@pytest.mark.parametrize("kind, shown", [
+    ("application/pdf", True), ("image/webp", True), ("text/html", False), ("image/svg+xml", False), ("application/zip", False),
+])
+def test_only_safe_types_open_in_the_browser(call, kind, shown):
+    document_id, (file_id,) = create(call, ZIP | {"contentType": kind}, read=False)
+    arrive(document_id, file_id)
+    assert saved_as(call, document_id, file_id, "inline=true").startswith("inline;" if shown else "attachment;")
 
 
 # --- Documents stored before they could have several files ---

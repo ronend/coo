@@ -68,7 +68,6 @@ Resources:
               default-src 'self';
               connect-src 'self' https://${CognitoDomain} https://cognito-idp.${AWS::Region}.amazonaws.com https://${PapersFilesDomain};
               img-src 'self' https://${PapersFilesDomain};
-              frame-src https://${PapersFilesDomain};
               object-src 'none';
               base-uri 'none';
               form-action 'self';

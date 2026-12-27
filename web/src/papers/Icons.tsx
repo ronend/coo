@@ -18,6 +18,19 @@ export const Padlock = ({ open }: { open: boolean }) => (
   <Icon><rect x="5" y="11" width="14" height="9.5" rx="2" /><path d={open ? 'M8 11V7a4 4 0 0 1 7.7-1.5' : 'M8 11V7a4 4 0 0 1 8 0v4'} /></Icon>
 );
 
+/** A sheet of paper, for a file without a picture. */
+export const FileIcon = ({ kind }: { kind: string }) => (
+  <span className="file-icon">
+    <svg
+      viewBox="0 0 24 24" width="64" height="64" aria-hidden="true" fill="none" stroke="currentColor"
+      strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round"
+    >
+      <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 16.5h6" />
+    </svg>
+    {kind}
+  </span>
+);
+
 /** Copies a value, and shows a tick for a moment. */
 export function CopyButton({ label, value }: { label: string; value: string }) {
   const [result, setResult] = useState<'copied' | 'failed'>();

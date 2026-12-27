@@ -11,7 +11,7 @@ DOC_TYPES = [
 ]
 ALWAYS_SENSITIVE = {"document_number", "account_number"}
 DATES = {"issueDate": "issue_date", "expiryDate": "expiry_date"}
-MAX_FIELDS = 100
+MAX_FIELDS = 20  # only the key details, most important first
 MAX_VALUE = 500
 
 

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { flushSync } from 'react-dom';
+import { Screen } from './Screen';
 
 const MAX_ZOOM = 8;
 const STEP = 1.4;
@@ -10,13 +11,11 @@ interface Point { x: number; y: number }
 interface Props {
   url: string;
   title: string;
-  pdf: boolean;
   onClose: () => void;
 }
 
-/** One file over the whole screen. The browser's own PDF display has pages and zoom already. */
-export function Viewer({ url, title, pdf, onClose }: Props) {
-  const dialog = useRef<HTMLDialogElement>(null);
+/** One picture over the whole screen. */
+export function Viewer({ url, title, onClose }: Props) {
   const stage = useRef<HTMLDivElement>(null);
   const [zoom, setZoom] = useState(1); // 1 fits the screen
   const [room, setRoom] = useState<Size>();
@@ -24,7 +23,6 @@ export function Viewer({ url, title, pdf, onClose }: Props) {
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    dialog.current!.showModal();
     const box = stage.current!;
     // The outer size, because scrollbars come and go.
     const watch = new ResizeObserver(() => setRoom({ width: box.offsetWidth, height: box.offsetHeight }));
@@ -55,7 +53,6 @@ export function Viewer({ url, title, pdf, onClose }: Props) {
   // React can't stop the page itself from zooming, so listen directly.
   useEffect(() => {
     const box = stage.current!;
-    if (pdf) return;
     const wheel = (event: WheelEvent) => {
       if (!event.ctrlKey && !event.metaKey) return; // plain scrolling moves the picture
       event.preventDefault(); // a trackpad pinch arrives as Ctrl and wheel
@@ -64,10 +61,10 @@ export function Viewer({ url, title, pdf, onClose }: Props) {
     };
     box.addEventListener('wheel', wheel, { passive: false });
     return () => box.removeEventListener('wheel', wheel);
-  }, [pdf]);
+  }, []);
 
   function keys(event: KeyboardEvent) {
-    if (pdf || !picture || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (!picture || event.ctrlKey || event.metaKey || event.altKey) return;
     if (event.key === '+' || event.key === '=') zoomTo(zoom * STEP);
     else if (event.key === '-') zoomTo(zoom / STEP);
     else if (event.key === '0') zoomTo(1);
@@ -79,36 +76,28 @@ export function Viewer({ url, title, pdf, onClose }: Props) {
   }
 
   const fit = room && picture && Math.min(room.width / picture.width, room.height / picture.height);
+  const controls = (
+    <>
+      <button aria-label="Zoom out" disabled={!picture || zoom <= 1} onClick={() => zoomTo(zoom / STEP)}>−</button>
+      <button aria-label="Fit to screen" disabled={!picture} onClick={() => zoomTo(1)}>{Math.round(zoom * 100)}%</button>
+      <button aria-label="Zoom in" disabled={!picture || zoom >= MAX_ZOOM} onClick={() => zoomTo(zoom * STEP)}>+</button>
+    </>
+  );
   return (
-    <dialog ref={dialog} className="viewer" aria-label={title} onClose={onClose} onKeyDown={keys}>
-      <div className="bar">
-        <strong>{title}</strong>
-        <div className="actions">
-          {!pdf && (
-            <>
-              <button aria-label="Zoom out" disabled={!picture || zoom <= 1} onClick={() => zoomTo(zoom / STEP)}>−</button>
-              <button aria-label="Fit to screen" disabled={!picture} onClick={() => zoomTo(1)}>{Math.round(zoom * 100)}%</button>
-              <button aria-label="Zoom in" disabled={!picture || zoom >= MAX_ZOOM} onClick={() => zoomTo(zoom * STEP)}>+</button>
-            </>
-          )}
-          <button onClick={() => dialog.current!.close()}>Close</button>
-        </div>
-      </div>
-      <div ref={stage} className={zoom > 1 ? 'stage zoomed' : 'stage'} tabIndex={pdf ? undefined : 0} onPointerMove={pdf ? undefined : drag}>
+    <Screen title={title} controls={controls} onClose={onClose} onKeyDown={keys}>
+      <div ref={stage} className={zoom > 1 ? 'stage zoomed' : 'stage'} tabIndex={0} onPointerMove={drag}>
         {failed && <p role="alert">The picture can't be shown. Close this and try again.</p>}
-        {pdf ? <iframe src={url} title={title} /> : (
-          <img
-            src={url} alt={title} draggable={false} hidden={failed}
-            style={fit ? { width: picture.width * fit * zoom, height: picture.height * fit * zoom } : { visibility: 'hidden' }}
-            onLoad={(e) => setPicture({ width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight })}
-            onError={() => setFailed(true)}
-            onDoubleClick={(e) => {
-              const { left, top } = stage.current!.getBoundingClientRect();
-              zoomTo(zoom > 1 ? 1 : 2.5, { x: e.clientX - left, y: e.clientY - top });
-            }}
-          />
-        )}
+        <img
+          src={url} alt={title} draggable={false} hidden={failed}
+          style={fit ? { width: picture.width * fit * zoom, height: picture.height * fit * zoom } : { visibility: 'hidden' }}
+          onLoad={(e) => setPicture({ width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight })}
+          onError={() => setFailed(true)}
+          onDoubleClick={(e) => {
+            const { left, top } = stage.current!.getBoundingClientRect();
+            zoomTo(zoom > 1 ? 1 : 2.5, { x: e.clientX - left, y: e.clientY - top });
+          }}
+        />
       </div>
-    </dialog>
+    </Screen>
   );
 }

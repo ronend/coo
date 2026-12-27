@@ -13,7 +13,7 @@ from boto3.dynamodb.conditions import Attr, Key
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
-from models import MAX_FILE_BYTES, MAX_TAGS, once
+from models import MAX_FILE_BYTES, MAX_TAGS, READABLE, once
 
 LINK_SECONDS = 300
 UPLOAD_EXPIRES = timedelta(days=1)
@@ -23,7 +23,9 @@ MAX_RETRIES = 3
 # Properties the AI fills in. Once the user changes one, reading again keeps it.
 FROM_AI = {"secondaryName", "docType", "subject", "description", "issueDate", "expiryDate"}
 DATES = {"issueDate": "issue_date", "expiryDate": "expiry_date"}
-EXTENSIONS = {"application/pdf": ".pdf", "image/png": ".png", "image/jpeg": ".jpg"}
+EXTENSIONS = {"application/pdf": ".pdf", "image/png": ".png", "image/jpeg": ".jpg"}  # others keep their own
+# What a browser may show from a link. Other types are only ever saved: a web page or an SVG could run a script.
+SHOWN = {"application/pdf", "image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/bmp"}
 # The only file of a document stored before documents could have several.
 ORIGINAL = "original"
 REGION = os.environ.get("AWS_REGION", "us-east-1")
@@ -89,7 +91,8 @@ def _add_properties(document: dict) -> None:
 
 
 def _ids(document: dict) -> list[str]:
-    return sorted(f["fileId"] for f in document["files"])
+    """The files AI can read."""
+    return sorted(f["fileId"] for f in document["files"] if f["contentType"] in READABLE)
 
 
 def _load(item: dict) -> dict:
@@ -127,8 +130,8 @@ def _load(item: dict) -> dict:
         document |= {"status": "failed", "error": "Reading took too long. Try again."}
     # There is something the user can still ask AI to read.
     document["unread"] = (
-        document["status"] == "ready" and all_here and _ids(document) != document.get("readFiles")
-        and (not wanted or document["extraction"] is None)
+        document["status"] == "ready" and all_here and bool(_ids(document))
+        and _ids(document) != document.get("readFiles") and (not wanted or document["extraction"] is None)
     )
     return document
 
@@ -340,7 +343,7 @@ def delete_file(document: dict, file_id: str) -> dict:
         document, "REMOVE #files.#id", Attr("fileId").exists(), {"#files": "files", "#id": file_id},
     )
     was_read = saved["readWithAi"] and saved.get("readFiles")
-    if was_read and all(f["arrived"] for f in saved["files"]) and _ids(saved) != saved["readFiles"]:
+    if was_read and all(f["arrived"] for f in saved["files"]) and _ids(saved) not in ([], saved["readFiles"]):
         return _start_reading(saved, Attr("fileId").exists())
     return saved
 
@@ -395,8 +398,9 @@ def upload_link(document: dict, file: dict) -> dict:
 
 def file_name(document: dict, file: dict) -> str:
     """The user's name for a file: "Driver license - front.jpg"."""
-    extension = EXTENSIONS[file["contentType"]]
-    name = re.sub(r"\.(pdf|png|jpe?g)$", "", document["name"], flags=re.IGNORECASE)
+    own = re.search(r"\.\w{1,10}$", file["originalFileName"])
+    extension = EXTENSIONS.get(file["contentType"]) or (own[0].lower() if own else "")
+    name = re.sub(rf"(\.(pdf|png|jpe?g)|{re.escape(extension)})$", "", document["name"], flags=re.IGNORECASE)
     label = file["label"]
     if not label and len(document["files"]) > 1:
         label = str(document["files"].index(file) + 1)
@@ -405,7 +409,7 @@ def file_name(document: dict, file: dict) -> str:
 
 
 def download_link(document: dict, file: dict, inline: bool) -> str:
-    kind = "inline" if inline else "attachment"
+    kind = "inline" if inline and file["contentType"] in SHOWN else "attachment"
     name = quote(file_name(document, file), safe="")
     return s3.generate_presigned_url(
         "get_object",

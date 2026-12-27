@@ -3,7 +3,8 @@
 Runs when a file arrives in S3, and when the API asks for a document to be read
 again. A document is read when all its files are here and they aren't the ones
 that were read last, so a repeated event does nothing. Nothing is sent to the
-model unless the user asked for the document to be read.
+model unless the user asked for the document to be read, and then only the types
+of files in `prepare.SIGNATURES`. A document without any is ready as it is.
 """
 
 import json
@@ -19,7 +20,7 @@ from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
 import prompt
-from prepare import Unreadable, prepare
+from prepare import SIGNATURES, Unreadable, prepare
 from schema import clean_fields, keep_edited, match_subject, take_dates
 
 REGION = os.environ.get("AWS_REGION", "us-east-1")
@@ -87,10 +88,10 @@ def claim(user_id: str, document_id: str) -> dict | None:
             Key={"userId": user_id, "fileId": document_id}, ConsistentRead=True
         ).get("Item")
         files = _files(document) if document else []
-        ids = sorted(f["fileId"] for f in files)
+        ids = sorted(f["fileId"] for f in files if f["contentType"] in SIGNATURES)
         if not files or not all(f["arrived"] for f in files) or document.get("readFiles") == ids:
             return None
-        if not document.get("readWithAi", True):
+        if not ids or not document.get("readWithAi", True):
             if _finish_unread(document):
                 return None
             continue
@@ -123,18 +124,22 @@ def _finish_unread(document: dict) -> bool:
     return _update(
         document["userId"], document["fileId"],
         UpdateExpression="SET #status = :ready, #error = :none",
-        ConditionExpression="#files = :files AND #status = :status AND readWithAi = :no",
+        # If a file was added, or the user asked for it to be read, look again.
+        ConditionExpression="#files = :files AND #status = :status AND "
+                            + ("readWithAi = :wanted" if "readWithAi" in document else "attribute_not_exists(readWithAi)"),
         ExpressionAttributeNames={"#status": "status", "#error": "error", "#files": "files"},
         ExpressionAttributeValues={
-            ":ready": "ready", ":none": None, ":files": document["files"], ":status": status, ":no": False,
-        },
+            ":ready": "ready", ":none": None, ":files": document["files"], ":status": status,
+        } | ({":wanted": document["readWithAi"]} if "readWithAi" in document else {}),
     )
 
 
 def extract(document: dict, log: dict) -> dict:
     """Read the document. Returns the attributes to save."""
     files = _files(document)
-    prepared = prepare((f["label"], f["contentType"], _bytes(document, f["fileId"])) for f in files)
+    prepared = prepare(
+        (f["label"], f["contentType"], _bytes(document, f["fileId"]) if f["contentType"] in SIGNATURES else None)
+        for f in files)
     known = subjects(document["userId"])
     answer, usage = prompt.ask(prepared.content, known)
     log |= {"inputTokens": usage.input_tokens, "outputTokens": usage.output_tokens}
