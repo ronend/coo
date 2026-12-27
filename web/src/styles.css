@@ -257,7 +257,22 @@ h3::first-letter { text-transform: uppercase; }
 .thumbnail [hidden] { display: none; }
 .file-icon { display: grid; justify-items: center; gap: 4px; color: var(--muted); font-size: 14px; }
 
+/* Always dark, so the file stands out. Named one by one: the build settles light-dark() for the whole page. */
 .viewer {
+  color-scheme: dark;
+  --bg: #202124;
+  --tint: #35373b;
+  --tint-hover: #484a4f;
+  --outline: #5f6368;
+  --text: #f1f3f4;
+  --muted: #bdc1c6;
+  --accent: #8ab4ff;
+  --accent-hover: #aecbfa;
+  --on-accent: #111113;
+  --button-text: #f1f3f4;
+  --button-line: transparent;
+  --bad: #f0938a;
+  position: fixed;
   width: 100vw;
   height: 100dvh;
   max-width: none;
@@ -265,25 +280,41 @@ h3::first-letter { text-transform: uppercase; }
   padding: 0;
   border: 0;
   border-radius: 0;
+  background: rgb(0 0 0 / 0.82);
 }
+.viewer::backdrop { background: none; }
 .viewer[open] { display: grid; grid-template-rows: auto 1fr; }
-.viewer .bar { flex-wrap: nowrap; align-items: center; gap: 12px; margin: 0; padding: 8px 12px; border-bottom: 1px solid var(--hairline); }
-.viewer strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.viewer .bar { flex-wrap: nowrap; align-items: center; gap: 12px; margin: 0; padding: 8px 12px; background: var(--bg); }
+.viewer strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .viewer .actions { flex-shrink: 0; }
-.stage { display: flex; min-width: 0; min-height: 0; overflow: hidden; background: var(--tint); }
-.stage img { flex-shrink: 0; margin: auto; } /* centered, and still scrolls to every edge */
+.stage { display: flex; min-width: 0; min-height: 0; overflow: hidden; }
+.stage img { flex-shrink: 0; margin: auto; box-shadow: 0 4px 24px rgb(0 0 0 / 0.5); } /* centered, and still scrolls to every edge */
 .stage.zoomed { overflow: auto; cursor: grab; }
 .stage.zoomed:active { cursor: grabbing; }
+.zoom {
+  position: absolute;
+  bottom: 20px;
+  left: 50%;
+  display: flex;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--bg);
+  box-shadow: 0 2px 12px rgb(0 0 0 / 0.5);
+  transform: translateX(-50%);
+}
+.zoom button { min-width: 44px; background: none; }
+.zoom button:not(:disabled):hover { background: var(--tint-hover); }
 .stage.pdf { position: relative; }
 .stage .pages { position: absolute; inset: 0; overflow: auto; } /* pdf.js needs it like this */
-.no-view { display: grid; justify-items: center; gap: 12px; margin: auto; padding: 16px; text-align: center; overflow-wrap: anywhere; }
+.no-view { display: grid; justify-items: center; gap: 12px; max-width: calc(100% - 24px); margin: auto; padding: 32px; border-radius: 20px; background: var(--bg); text-align: center; overflow-wrap: anywhere; }
 .search { display: flex; align-items: center; gap: 8px; }
 .search input { width: 220px; }
 .search span { font-size: 14px; }
 @media (max-width: 759px) {
   .viewer .bar:has(.search) { flex-wrap: wrap; }
-  .viewer .bar:has(.search) .actions { flex: 1 1 100%; flex-wrap: wrap; }
-  .search { flex: 1 1 100%; flex-wrap: wrap; }
+  .viewer .bar:has(.search) .actions { display: contents; } /* so that Close stays beside the name */
+  .search { flex: 1 1 100%; flex-wrap: wrap; order: 1; }
   .search input { flex: 1; width: auto; }
 }
 .stage p { margin: auto; }

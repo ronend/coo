@@ -114,31 +114,33 @@ export default function PdfView({ url, title, onClose }: Props) {
   }
 
   const controls = (
+    <form className="search" role="search" onSubmit={submit}>
+      <input
+        ref={search} type="search" placeholder="Search in this PDF…" aria-label="Search in this PDF"
+        value={text} disabled={!ready} onChange={(e) => change(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && e.shiftKey) {
+            e.preventDefault();
+            if (text) find(text, true, true);
+          } else if (e.key === 'Escape' && text) {
+            e.preventDefault(); // clears the search first, and closes the next time
+            change('');
+          }
+        }}
+      />
+      <span role="status" className="muted">{result}</span>
+      <button type="button" aria-label="Previous match" title="Previous match" disabled={!text} onClick={() => find(text, true, true)}>↑</button>
+      <button aria-label="Next match" title="Next match" disabled={!text}>↓</button>
+    </form>
+  );
+  const buttons = (
     <>
-      <form className="search" role="search" onSubmit={submit}>
-        <input
-          ref={search} type="search" placeholder="Search in this PDF…" aria-label="Search in this PDF"
-          value={text} disabled={!ready} onChange={(e) => change(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && e.shiftKey) {
-              e.preventDefault();
-              if (text) find(text, true, true);
-            } else if (e.key === 'Escape' && text) {
-              e.preventDefault(); // clears the search first, and closes the next time
-              change('');
-            }
-          }}
-        />
-        <span role="status" className="muted">{result}</span>
-        <button type="button" aria-label="Previous match" title="Previous match" disabled={!text} onClick={() => find(text, true, true)}>↑</button>
-        <button aria-label="Next match" title="Next match" disabled={!text}>↓</button>
-      </form>
       <button aria-label="Zoom out" disabled={!ready} onClick={() => shown.current!.viewer.decreaseScale()}>−</button>
       <button aria-label="Zoom in" disabled={!ready} onClick={() => shown.current!.viewer.increaseScale()}>+</button>
     </>
   );
   return (
-    <Screen title={title} controls={controls} onClose={onClose}>
+    <Screen title={title} controls={controls} zoom={buttons} onClose={onClose}>
       <div className="stage pdf">
         {error ? <p role="alert">{error}</p> : !ready && <p role="status">Loading…</p>}
         <div ref={container} className="pages" tabIndex={0}><div className="pdfViewer" /></div>
