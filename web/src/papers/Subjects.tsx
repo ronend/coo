@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { go, subjectUrl } from '../url';
 import { changeSubject, listSubjects, type Subject } from './api';
+import { subjectKey } from './format';
 
 /** Every subject, to rename, merge or remove. */
 export function Subjects() {
@@ -13,7 +14,7 @@ export function Subjects() {
 
   /** Rename a subject, or remove it with an empty name. False if the user changed their mind. */
   async function change({ name }: Subject, newName: string): Promise<boolean> {
-    const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+    const same = (a: string, b: string) => subjectKey(a) === subjectKey(b);
     const other = subjects!.find((s) => same(s.name, newName) && !same(s.name, name));
     if (!newName && !window.confirm(`Remove “${name}”? Its documents are kept, without a subject.`)) return false;
     if (other && !window.confirm(`“${other.name}” already exists. Move all documents of “${name}” to it?`)) return false;

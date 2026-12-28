@@ -10,6 +10,8 @@ DOC_TYPES = [
     "contract", "bank_statement", "tax", "certificate", "letter", "other",
 ]
 ALWAYS_SENSITIVE = {"document_number", "account_number"}
+# Apostrophes and dashes that programs swap for each other.
+LOOKALIKES = str.maketrans({**dict.fromkeys("\u2018\u2019\u02bc`\u00b4", "'"), **dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2212", "-")})
 DATES = {"issueDate": "issue_date", "expiryDate": "expiry_date"}
 MAX_FIELDS = 20  # only the key details, most important first
 MAX_VALUE = 500
@@ -76,7 +78,14 @@ def take_dates(found: dict, before: list[dict]) -> dict:
 def match_subject(found: str, known: list[str]) -> str:
     """The subject, written as the user already has it."""
     found = " ".join(found.split())[:100].strip()
-    return next((name for name in known if name.casefold() == found.casefold()), found)
+    return next((name for name in known if subject_key(name) == subject_key(found)), found)
+
+
+def subject_key(name: str) -> str:
+    """The same for names that look the same, so that each subject is there once; the same as in the API."""
+    name = unicodedata.normalize("NFKC", name).translate(LOOKALIKES)
+    name = "".join(c for c in name if unicodedata.category(c) != "Cf")  # invisible characters
+    return unicodedata.normalize("NFKC", " ".join(name.split()).casefold())
 
 
 def keep_edited(fields: list[dict], before: list[dict]) -> list[dict]:

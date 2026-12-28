@@ -2,6 +2,8 @@
 
 import re
 
+from models import subject_key
+
 OPERATORS = ("eq", "contains", "lt", "gt")
 BUILT_IN = {
     "name": "name",
@@ -48,6 +50,8 @@ def matches(record: dict, field: str, operator: str, wanted: str) -> bool:
         return any(compare(f["contentType"], "text", operator, wanted) for f in record["files"])
     if field == "tag":
         return any(compare(tag, "text", operator, wanted) for tag in record["tags"])
+    if field == "subject" and operator == "eq":
+        return bool(record["subject"]) and subject_key(record["subject"]) == subject_key(wanted)
     if field in BUILT_IN:
         value, kind = record.get(BUILT_IN[field]), "text"
         # A plain date compares with the day a document was added, not the exact time.
@@ -86,7 +90,7 @@ def subjects(records: list[dict]) -> list[dict]:
     found = {}
     for record in records:
         if record["subject"]:
-            entry = found.setdefault(record["subject"].casefold(), {"name": record["subject"], "documents": 0})
+            entry = found.setdefault(subject_key(record["subject"]), {"name": record["subject"], "documents": 0})
             entry["documents"] += 1
     return [found[key] for key in sorted(found)]
 

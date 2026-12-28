@@ -15,7 +15,7 @@ import filters
 import store
 from models import (
     ALWAYS_SENSITIVE, MARKABLE, MAX_FIELDS, MAX_FILE_BYTES, MAX_FILES_PER_DOCUMENT, MAX_FILES_PER_USER, MAX_TAGS,
-    AddedFields, BulkChanges, Changes, FileChanges, Mark, NewDocument, NewField, NewFile, NewFiles, SubjectChange, is_date, once,
+    AddedFields, BulkChanges, Changes, FileChanges, Mark, NewDocument, NewField, NewFile, NewFiles, SubjectChange, is_date, once, subject_key,
 )
 
 
@@ -249,9 +249,9 @@ def added(existing: list[dict], new: list[NewField]) -> list[dict]:
 
 
 def known_spelling(subject: str, documents: list[dict]) -> str:
-    """The subject as it is already written elsewhere, so "alex doe" and "Alex Doe" stay one."""
-    names = {s["name"].casefold(): s["name"] for s in filters.subjects(documents)}
-    return names.get(subject.casefold(), subject)
+    """The subject as it is already written elsewhere, so "alex  doe" and "Alex Doe" stay one."""
+    names = {subject_key(s["name"]): s["name"] for s in filters.subjects(documents)}
+    return names.get(subject_key(subject), subject)
 
 
 def corrected(fields: list[dict], values: dict[str, str]) -> list[dict]:
@@ -332,7 +332,7 @@ def list_subjects(user: User):
 def change_subject(body: SubjectChange, user: User):
     """Rename a subject. Giving it another subject's name merges the two."""
     documents = store.list_documents(user)
-    others = [d for d in documents if d["subject"].casefold() != body.name.casefold()]
+    others = [d for d in documents if subject_key(d["subject"]) != subject_key(body.name)]
     if len(others) == len(documents):
         raise ApiError(404, "not_found", "Subject not found.")
     store.rename_subject(documents, body.name, known_spelling(body.newName, others))

@@ -91,7 +91,7 @@ One table: partition key `userId` (the Cognito `sub`), sort key `fileId` (random
 
 Every document has the properties `name`, `subject`, `description`, `docType`, `issueDate`, `expiryDate`, `tags` and `state`, whether AI has read it or not. AI fills in all but the name, tags and state. In documents stored before these existed, the description is in `summary` and the two dates are among `fields`; some have a single `tag`. The API moves them when it reads the record.
 
-Subjects have no table of their own. A subject is the text in `subject`, and exists as long as a document has it. The API keeps one spelling: a name that differs only in case from a known subject is saved as the known one.
+Subjects have no table of their own. A subject is the text in `subject`, and exists as long as a document has it. The API keeps one spelling: a name that looks the same as a known subject is saved as the known one, so each is there once. Capitals, extra or invisible spaces, the kind of apostrophe or dash, and how an accent is stored make no difference.
 
 **Card.** A document's card has its name and the values the user marked. `marked` holds names of properties, and `fields.<key>` for extracted fields. It is kept apart from the values, so reading the document again keeps the marks. A mark whose value is empty or gone is ignored.
 

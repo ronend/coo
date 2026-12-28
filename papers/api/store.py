@@ -13,7 +13,7 @@ from boto3.dynamodb.conditions import Attr, Key
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
-from models import MAX_FILE_BYTES, MAX_TAGS, READABLE, once
+from models import MAX_FILE_BYTES, MAX_TAGS, READABLE, once, subject_key
 
 LINK_SECONDS = 300
 UPLOAD_EXPIRES = timedelta(days=1)
@@ -295,7 +295,7 @@ def mark_documents(documents: list[dict], marked: bool) -> None:
 def rename_subject(documents: list[dict], name: str, new_name: str) -> None:
     """Change a subject in every document that has it. It can be run again if it stops halfway."""
     for document in documents:
-        if document["subject"].casefold() == name.casefold() and document["subject"] != new_name:
+        if subject_key(document["subject"]) == subject_key(name) and document["subject"] != new_name:
             try:
                 save_changes(document, {"subject": new_name})
             except Conflict:

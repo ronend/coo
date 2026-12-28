@@ -533,7 +533,7 @@ components:
       additionalProperties: false
       required: [name, newName]
       properties:
-        name: { type: string, minLength: 1, maxLength: 100, description: The subject to change. Ignores case. }
+        name: { type: string, minLength: 1, maxLength: 100, description: 'The subject to change. Ignores case, spacing and the kind of apostrophe or dash.' }
         newName: { type: string, maxLength: 100 }
 
     # --- What it returns ---

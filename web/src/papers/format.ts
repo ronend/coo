@@ -43,6 +43,11 @@ export const statusText = (d: PaperDocument) =>
   // Its files changed and reading them again failed, so it still has the earlier details.
   d.status === 'failed' && d.extraction ? 'Details may be out of date' : STATUS[d.status];
 
+/** The same for names that look the same. The API compares them like this too. */
+export const subjectKey = (name: string) =>
+  name.normalize('NFKC').replace(/[\u2018\u2019\u02bc`\u00b4]/g, "'").replace(/[\u2010-\u2014\u2212]/g, '-')
+    .replace(/\p{Cf}/gu, '').trim().replace(/\s+/g, ' ').toLowerCase();
+
 /** "driver_license" as "Driver license". */
 export function words(key: string): string {
   const text = key.replace(/_/g, ' ');

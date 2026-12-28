@@ -21,7 +21,7 @@ from botocore.exceptions import ClientError
 
 import prompt
 from prepare import SIGNATURES, Unreadable, prepare
-from schema import clean_fields, keep_edited, match_subject, take_dates
+from schema import clean_fields, keep_edited, match_subject, subject_key, take_dates
 
 REGION = os.environ.get("AWS_REGION", "us-east-1")
 BUCKET = os.environ["FILES_BUCKET"]
@@ -141,7 +141,7 @@ def extract(document: dict, log: dict) -> dict:
         (f["label"], f["contentType"], _bytes(document, f["fileId"]) if f["contentType"] in SIGNATURES else None)
         for f in files)
     known = subjects(document["userId"])
-    answer, usage = prompt.ask(prepared.content, known)
+    answer, usage = prompt.ask(prepared.content, known[:200])
     log |= {"inputTokens": usage.input_tokens, "outputTokens": usage.output_tokens}
     found = json.loads(answer)
     return {
@@ -165,16 +165,16 @@ def extract(document: dict, log: dict) -> dict:
 
 
 def subjects(user_id: str) -> list[str]:
-    """The subjects the user already has, at most 200."""
+    """The subjects the user already has."""
     names, start = {}, {}
     while True:
         page = table.query(
             KeyConditionExpression=Key("userId").eq(user_id), ProjectionExpression="subject", **start)
         for item in page["Items"]:
             if item.get("subject"):
-                names.setdefault(item["subject"].casefold(), item["subject"])
+                names.setdefault(subject_key(item["subject"]), item["subject"])
         if "LastEvaluatedKey" not in page:
-            return sorted(names.values())[:200]
+            return sorted(names.values())
         start = {"ExclusiveStartKey": page["LastEvaluatedKey"]}
 
 

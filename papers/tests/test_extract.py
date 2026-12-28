@@ -17,6 +17,7 @@ import schema
 import store
 import word
 from conftest import field
+from test_details import LOOKS_THE_SAME
 from test_documents import BACK, FRONT, PDF, ZIP, arrive, create, old  # noqa: F401
 
 PNG = {"fileName": "a.png", "contentType": "image/png", "size": 10}
@@ -258,6 +259,12 @@ def test_subject_reuses_a_known_one(call, add, model):
     arrive(document_id, *files, body=picture())
     assert get(call, document_id)["subject"] == "Alex Doe"
     assert model.requests[0]["messages"][0]["content"][-1]["text"] == "Known subjects:\nAlex Doe"
+
+
+def test_subjects_are_compared_like_in_the_api():
+    for known, typed in LOOKS_THE_SAME:
+        assert schema.match_subject(typed, ["Other", known]) == known
+        assert schema.subject_key(typed) == models.subject_key(typed) == models.subject_key(known)
 
 
 def test_renamed_subject_survives_reading_again(call, model, invoked):

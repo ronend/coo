@@ -1,3 +1,5 @@
+from urllib.parse import urlencode
+
 import pytest
 
 import store
@@ -323,6 +325,32 @@ def test_a_subject_is_created_by_using_it(call, subjects):
     call("PATCH", f"/documents/{ids[2]}", {"subject": ""})
     assert listed() == {"Alex Doe": 2}
     assert call("PATCH", f"/documents/{ids[2]}", {"subject": "x" * 101})[0] == 400
+
+
+LOOKS_THE_SAME = [
+    ("Zoë O'Brien-Doe", "ZOË  O\u2019BRIEN\u2013DOE"), ("Zoë", "Zoe\u0308"), ("Alex Doe", "Alex\u00a0Doe"), ("Alex Doe", "\u200eAlex Doe\u200b"),
+    ("Straße", "STRASSE"),
+]
+
+
+@pytest.mark.parametrize("known, typed", LOOKS_THE_SAME)
+def test_names_that_look_the_same_are_one_subject(call, add, known, typed):
+    add(subject=known)
+    new = add()
+    assert call("PATCH", f"/documents/{new}", {"subject": typed})[1]["subject"] == known
+    add(subject=typed)  # stored like this before names were compared this way
+    listed = call("GET", "/subjects")[1]["subjects"]
+    assert [s["documents"] for s in listed] == [3]
+    assert len(call("GET", "/documents")[1]["filters"]["subjects"]) == 1
+    query = urlencode({"filter": f"subject:eq:{known}"})
+    assert len(call("GET", "/documents", query=query)[1]["documents"]) == 3
+    assert call("PATCH", "/subjects", {"name": typed, "newName": "New  name"})[1]["subjects"] == [{"name": "New name", "documents": 3}]
+
+
+def test_different_names_stay_apart(call, add):
+    for name in ("Alex Doe", "Alex M. Doe", "Alexa Doe", "AlexDoe"):
+        add(subject=name)
+    assert len(call("GET", "/subjects")[1]["subjects"]) == 4
 
 
 def test_rename_merge_and_remove_a_subject(call, subjects):

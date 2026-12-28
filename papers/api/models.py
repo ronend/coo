@@ -1,5 +1,6 @@
 """What the API accepts."""
 
+import unicodedata
 from datetime import date
 from typing import Annotated, Literal
 
@@ -12,6 +13,8 @@ MAX_TAGS = 10
 MAX_DOCUMENTS_AT_ONCE = 500
 MAX_FIELDS = 200
 ALWAYS_SENSITIVE = {"document_number", "account_number"}  # the same as in extraction
+# Apostrophes and dashes that programs swap for each other.
+LOOKALIKES = str.maketrans({**dict.fromkeys("\u2018\u2019\u02bc`\u00b4", "'"), **dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2212", "-")})
 # The properties that can be put on a document's card. Its name is always there.
 MARKABLE = {"subject", "docType", "issueDate", "expiryDate", "tags", "state", "description"}
 
@@ -31,7 +34,7 @@ Name = Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)]
 Label = Annotated[str, StringConstraints(strip_whitespace=True, max_length=50)]
 Description = Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)]
 Tag = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50, pattern="^[^,]*$")]
-Subject = Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)]
+Subject = Annotated[str, StringConstraints(strip_whitespace=True, max_length=100), AfterValidator(lambda s: " ".join(s.split()))]
 Value = Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)]
 
 
@@ -129,6 +132,13 @@ class SubjectChange(BaseModel):
 
     name: Annotated[Subject, StringConstraints(min_length=1)]
     newName: Subject  # empty removes the subject from its documents
+
+
+def subject_key(name: str) -> str:
+    """The same for names that look the same, so that each subject is there once; the same as in extraction."""
+    name = unicodedata.normalize("NFKC", name).translate(LOOKALIKES)
+    name = "".join(c for c in name if unicodedata.category(c) != "Cf")  # invisible characters
+    return unicodedata.normalize("NFKC", " ".join(name.split()).casefold())
 
 
 def is_date(value: str) -> bool:
